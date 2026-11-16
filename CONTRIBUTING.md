@@ -150,6 +150,7 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | File | Rule |
 |---|---|
 | `gate.ts` | Who may start a task, the task line Claude reads, quoting the thread, teammates. |
+| `alerts.ts` | Wake on alerts: which monitoring app's top-level post wakes Kage untagged (`alerts.apps`, `alerts.match`), the quiet window for repeats, and the fixed instruction around the alert text. |
 | `agents.ts` | Talking to another agent: the tag on every part of a post that must reach it (only with `tag_agent`), and the loop guard. |
 | `leftovers.ts` | What a session left running (#276): a process whose folder is gone, a test run past 10 minutes, a container its restart policy restarted within the hour, and the line that names the command that stops each. `src/cli/doctor/leftovers.ts` reads `ps`, `lsof` and Docker or Podman, and `src/cli/top-leftovers.ts` counts them each minute for the `kage top` banner. Kage only reports, and the owner decides. |
 | `host.ts` | The host snapshot (#728): every metric with its unit and source or the reason it is missing, rates from two samples on one boot (none across a restart, a counter reset, a sleep or a clock jump), the pressure level from OS pressure, paging and CPU (never from used swap alone), and ok, partial or unavailable. `src/runtime/host.ts` reads the machine. |
