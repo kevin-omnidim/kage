@@ -69,7 +69,8 @@ export function classify(m: SlackMessage, ids: Ids, card?: string, kagelets: { n
     }
     return task(text, true, filesTag(m))
   }
-  return task(text, isOwner && !agent, filesTag(m), agent)
+  const t = task(text, isOwner && !agent, filesTag(m), agent)
+  return ownerApp && t.kind === 'task' ? { ...t, side: true } : t
 }
 const ownersApp = (m: SlackMessage, ids: Ids) =>
   postedByTrustedApp(m, (ids.apps ?? []).filter(a => appEntry(a)?.owner === ids.owner))
