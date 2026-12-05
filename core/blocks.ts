@@ -1,4 +1,5 @@
-import { senderOf, teammateOf } from './gate.ts'
+import { senderOf, taskAsOwner, teammateOf } from './gate.ts'
+import { unanswered } from './ledgers.ts'
 import type { Task } from './task.ts'
 import { isOffSlack } from './conversations.ts'
 import { oneLine } from './text.ts'
@@ -50,4 +51,16 @@ export function planBlock(turn: Task[], category: string | null): BlockPlan {
     close ? `I replied “${OFF_LIMITS}” and closed the thread to teammates. Reply in it to reopen it.` : 'Nothing was posted. The next message there starts fresh.',
   ].join('\n')
   return { ...(reply && { reply }), dm, close }
+}
+
+const NUDGED = new Set<string>()
+export function unpostedNudges(tasks: Task[], posted: string, nudged = NUDGED): Task[] {
+  return unanswered(tasks, posted).filter(t => t.fromOwner && answersInThread(t) && !nudged.has(t.origin.ts)).map(t => {
+    nudged.add(t.origin.ts)
+    return taskAsOwner({
+      content: `Your last turn on the owner's message ended without a post, so they saw no answer. If you wrote an answer, post it now with reply (channel ${t.meta.channel}, thread_ts ${t.meta.thread_ts}). If there is nothing to say, reply with one line saying why.`,
+      meta: t.meta,
+      origin: { channel: t.origin.channel, ts: '' },
+    })
+  })
 }

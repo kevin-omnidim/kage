@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { OFF_LIMITS, OWNER_BLOCKED, planBlock, planDrop, TEAMMATE_DROPPED } from '../blocks.ts'
+import { OFF_LIMITS, OWNER_BLOCKED, planBlock, planDrop, TEAMMATE_DROPPED, unpostedNudges } from '../blocks.ts'
 import type { Task } from '../task.ts'
 
 const task = (o: Partial<Task> & { content?: string } = {}): Task => ({
@@ -92,5 +92,21 @@ describe('what Kage does when a hook drops the prompt before the model reads it'
   test('a hook that gives no reason still gets a readable line', () => {
     const p = planDrop([task({ fromOwner: true, content: 'Task from Ryu: check this' })], '')
     assert.match(p.reply!, /gave no reason/)
+  })
+})
+
+describe('an owner task that ends with no post', () => {
+  test('gets one nudge to post through reply, never two, and never for a posted, teammate or scheduled task', () => {
+    const mine = task({ fromOwner: true, origin: { channel: 'D1', ts: '5.5' } })
+    const nudged = new Set<string>()
+    const [n] = unpostedNudges([mine], '', nudged)
+    assert.equal(n!.fromOwner, true)
+    assert.equal(n!.origin.ts, '')
+    assert.match(n!.content, /reply \(channel D1, thread_ts 5\.5\)/)
+    assert.deepEqual(unpostedNudges([mine], '', nudged), [])
+    assert.deepEqual(unpostedNudges([mine], 'x\tD1\t5.6\tbot', new Set()), [])
+    assert.deepEqual(unpostedNudges([task()], '', new Set()), [])
+    assert.deepEqual(unpostedNudges([{ ...mine, scheduled: true }], '', new Set()), [])
+    assert.deepEqual(unpostedNudges(unpostedNudges([mine], '', new Set()), '', new Set()), [])
   })
 })

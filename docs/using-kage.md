@@ -110,6 +110,8 @@ Run `kage set harness.runtime tmux`, then `kage stop` and `kage start`, to give 
 
 Your laptop must be on, awake and online. The hub stops a Mac from idling to sleep with `caffeinate`, but closing the lid still sleeps it unless the Mac is plugged into a display. Tags sent while it sleeps are not picked up later.
 
+If a turn on your message ends with nothing posted in its thread, Kage sends that session one more task telling it to post its answer with reply (or say in one line why there is none). It does this once per message, never for a teammate's or a scheduled task.
+
 ## Use it
 
 - **In any thread:** `@kage why did this fail?` Kage reads the whole thread (up to 200 messages) as context.
