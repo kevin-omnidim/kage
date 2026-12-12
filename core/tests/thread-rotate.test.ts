@@ -22,6 +22,8 @@ test('only a main-lane key at or past a set limit is due', () => {
   assert.equal(rotateDue('CTEST1:1.1', 200_000, 200_000), true)
   assert.equal(rotateDue('CTEST1:1.1', 199_999, 200_000), false)
   assert.equal(rotateDue('CTEST1:1.1#side-x', 900_000, 200_000), false)
+  assert.equal(rotateDue('dm#side-dream', 900_000, 200_000), true)
+  assert.equal(rotateDue('dm#side-dream', 199_999, 200_000), false)
   assert.equal(rotateDue('CTEST1:1.1', 900_000, 0), false)
   assert.equal(rotateDue('CTEST1:1.1', undefined, 200_000), false)
 })
