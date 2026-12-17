@@ -62,7 +62,7 @@ async function dream(d: Dreams, now: number, asked = false): Promise<string | un
   const { o } = d
   const last = Number(readFile(d.dreamt).trim()) || undefined
   if (o.paused()) return asked ? ownerLines.dreamPaused() : undefined
-  if (!dreamDue(now, last, o.quiet(now), o.off?.(now), asked)) return
+  if (!dreamDue(now, last, o.quiet(now), o.off?.(now), asked, o.limits().startHour)) return
   const snap = snapshotMemory(o.mem.own, now)
   const since = Math.max(last ?? 0, now - DAY)
   const file = (id: string) => `${o.project}/${id}.jsonl`

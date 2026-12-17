@@ -8,11 +8,11 @@ const GAP = 12 * 3600_000
 const DAY = 24 * 3600_000
 export const DREAM_KEY = 'dm#side-dream'
 
-export function dreamDue(now: number, last: number | undefined, quiet: boolean, off?: boolean, asked = false): boolean {
+export function dreamDue(now: number, last: number | undefined, quiet: boolean, off?: boolean, asked = false, start?: number): boolean {
   if (asked) return true
   const hour = new Date(now).getHours()
-  const fixed = hour >= 2 && hour < 6
-  const night = off === undefined || (!off && (last === undefined || now - last >= DAY)) ? fixed : off
+  const fixed = (hour - (start ?? 2) + 24) % 24 < 4
+  const night = start !== undefined || off === undefined || (!off && (last === undefined || now - last >= DAY)) ? fixed : off
   return quiet && night && (last === undefined || now - last >= GAP)
 }
 
@@ -103,7 +103,7 @@ export function openFlags(tsv: string): KnowledgeFlag[] {
 
 export type DreamLesson = { kind: 'new' | 'outdated'; file: string; text: string; evidence: { key: string; quote: string }[]; confidence: number; flag?: string }
 export type DreamSend = { lessons: DreamLesson[]; dismiss?: Dismissal[]; promises?: OwnerPromise[]; replies?: ReplyPattern[] }
-export type DreamLimits = { minChats: number; minConfidence: number; maxNew: number; maxOutdated: number }
+export type DreamLimits = { minChats: number; minConfidence: number; maxNew: number; maxOutdated: number; startHour?: number }
 export const DREAM_LIMITS: DreamLimits = { minChats: 2, minConfidence: 0.7, maxNew: 6, maxOutdated: 5 }
 const MIN_QUOTE = 12
 const NOTE = /^(?!memory\.md$)[\w-]+\.md$/i
