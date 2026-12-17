@@ -697,7 +697,7 @@ describe('runs missed while the hub was off (#486)', () => {
     assert.equal(t.sent.length, 2)
     assert.match(t.sent[0]![1].content, /^Scheduled run/)
     const [first, second] = t.sent[1]![1].content.split('\n')
-    assert.equal(first, 'Late: due at 2026-11-03 09:00, missed 1 run.')
+    assert.equal(first, 'Late: due at 2026-11-03 09:00, missed 1 run (Kage was off or the Mac asleep). It is now 2026-11-03 12:00: do this run for now, covering everything since it was due.')
     assert.match(second!, /^Scheduled run of job j1/)
   })
   test('a run older than catchUpHours runs nothing, posts nothing, and is not counted again', () => {

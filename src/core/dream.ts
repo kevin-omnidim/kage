@@ -10,10 +10,27 @@ export const DREAM_KEY = 'dm#side-dream'
 
 export function dreamDue(now: number, last: number | undefined, quiet: boolean, off?: boolean, asked = false, start?: number): boolean {
   if (asked) return true
+  if (!quiet || (last !== undefined && now - last < GAP)) return false
+  if (dreamMissed(now, last, start)) return true
   const hour = new Date(now).getHours()
   const fixed = (hour - (start ?? 2) + 24) % 24 < 4
-  const night = start !== undefined || off === undefined || (!off && (last === undefined || now - last >= DAY)) ? fixed : off
-  return quiet && night && (last === undefined || now - last >= GAP)
+  return start !== undefined || off === undefined || (!off && (last === undefined || now - last >= DAY)) ? fixed : !!off
+}
+
+// The start of the newest 4-hour dream window that has already closed.
+export function closedWindow(now: number, start = 2): number {
+  const d = new Date(now)
+  d.setHours(start, 0, 0, 0)
+  while (d.getTime() + 4 * 3600_000 > now) d.setDate(d.getDate() - 1)
+  return d.getTime()
+}
+
+// A whole window closed with no dream after the last one: the Mac was off or asleep through it, so dream at the next quiet moment.
+export const dreamMissed = (now: number, last: number | undefined, start?: number) => last !== undefined && last < closedWindow(now, start)
+
+export function missedLine(now: number, last: number, start = 2): string {
+  const at = (t: number) => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  return `Late dream: the window that opened ${at(closedWindow(now, start))} passed with no dream, because the Mac was off or asleep. It is now ${at(now)}. Cover everything since the last dream (${at(last)}), and treat today as today: dates and "tonight" in your notes are from now, not from the missed window.`
 }
 
 export function threadsSince(sessions: Record<string, string>, mtime: (id: string) => number | undefined, since: number): { key: string; id: string }[] {

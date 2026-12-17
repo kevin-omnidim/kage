@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { log } from '../runtime/log.ts'
 import { selfReview } from '../core/ledgers.ts'
-import { chatText, dreamDue, dreamTask, openFlags, stalledResults, threadsSince, workResultLines, type Dismissal, type DreamLimits, type DreamSend, type Trend, type WorkResult } from '../core/dream.ts'
+import { chatText, dreamDue, dreamMissed, dreamTask, missedLine, openFlags, stalledResults, threadsSince, workResultLines, type Dismissal, type DreamLimits, type DreamSend, type Trend, type WorkResult } from '../core/dream.ts'
 import { applyLessons, writeNote } from '../runtime/dream-lessons.ts'
 import { MAIN_CHAT } from '../core/conversations.ts'
 import { ownerLines } from '../core/messages.ts'
@@ -63,6 +63,7 @@ async function dream(d: Dreams, now: number, asked = false): Promise<string | un
   const last = Number(readFile(d.dreamt).trim()) || undefined
   if (o.paused()) return asked ? ownerLines.dreamPaused() : undefined
   if (!dreamDue(now, last, o.quiet(now), o.off?.(now), asked, o.limits().startHour)) return
+  const late = !asked && last !== undefined && dreamMissed(now, last, o.limits().startHour) ? missedLine(now, last, o.limits().startHour) : ''
   const snap = snapshotMemory(o.mem.own, now)
   const since = Math.max(last ?? 0, now - DAY)
   const file = (id: string) => `${o.project}/${id}.jsonl`
@@ -79,6 +80,7 @@ async function dream(d: Dreams, now: number, asked = false): Promise<string | un
     origin: { channel: o.botDm, ts: '' },
     scheduled: true,
   })
+  if (late) task.content = `${late}\n\n${task.content}`
   log('dream starts, memory saved to', snap)
   if (o.deliver(c, task, task.meta.place, 'side-dream') === 'failed') return asked ? ownerLines.dreamFailed() : undefined
   writeFileSync(d.dreamt, String(now), { mode: 0o600 })

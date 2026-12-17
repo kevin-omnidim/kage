@@ -18,9 +18,9 @@ const BUSY_WAIT = 5 * 60_000
 const QUIET_MS = 4_000
 const QUIET_CAP_MS = 15_000
 const two = (n: number) => String(n).padStart(2, '0')
-const lateLine = (l: Late) => {
-  const d = new Date(l.due)
-  return `Late: due at ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}, missed ${l.missed} run${l.missed === 1 ? '' : 's'}.`
+const stamp = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}` }
+const lateLine = (l: Late, now = Date.now()) => {
+  return `Late: due at ${stamp(l.due)}, missed ${l.missed} run${l.missed === 1 ? '' : 's'} (Kage was off or the Mac asleep). It is now ${stamp(now)}: do this run for now, covering everything since it was due.`
 }
 
 type Options = {
@@ -214,7 +214,7 @@ function fireOne(k: Clock, s: Schedule, now: number, l: Late | undefined, stagge
   if (l && now < k.nextLate) return
   if (l) k.nextLate = now + staggerSeconds * 1000
   k.dueSince.delete(s.id)
-  const content = `${l ? `${lateLine(l)}\n` : ''}Scheduled run of job ${s.id} (${s.cron}${s.recurring ? '' : ', once'}), set up earlier in this thread. Nobody wrote a new message.\n${s.prompt}`
+  const content = `${l ? `${lateLine(l, now)}\n` : ''}Scheduled run of job ${s.id} (${s.cron}${s.recurring ? '' : ', once'}), set up earlier in this thread. Nobody wrote a new message.\n${s.prompt}`
   if (s.appReply) {
     if (deliverApp(k, s, now, content) && s.recurring) store.fired(s.id, now)
     return
