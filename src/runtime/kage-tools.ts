@@ -108,6 +108,7 @@ type SessionOptions = {
   appHolds?: () => boolean
   appLater?: (id: string, post: () => Promise<void>) => void
   cardOut?: (c: { id: string; tool: string; description: string; place: string; preview: string }) => void
+  askOwner?: (p: { id: string; tool: string; description: string; preview: string; where: string }) => Promise<void>
   title: string
   bot: WebClient
   user: WebClient
@@ -326,6 +327,7 @@ export function approvalCardText(c: { tool: string; where: string; description: 
 
 async function askOwner(t: Thread, p: { id: string; tool: string; description: string; preview: string; thread?: { channel: string; thread_ts: string } }) {
   const { o, bot, append } = t
+  if (o.askOwner) return o.askOwner({ id: p.id, tool: p.tool, description: p.description, preview: p.preview, where: t.where })
   const description = slackPlain((p.description.length > 400 ? `${p.description.slice(0, 400)}...` : p.description).replaceAll('```', "'''").replace(/\s*\n\s*/g, ' '))
   const preview = p.preview.replaceAll('```', "'''")
   const toSlack = async () => {

@@ -6,6 +6,7 @@ const OFF_SLACK = {
   sms: { prefix: 'sms:', kind: 'chat' },
   github: { prefix: 'gh:', kind: 'chat' },
   mac: { prefix: 'mac:', kind: 'chat', ownerOnly: true, ownerTypes: true },
+  web: { prefix: 'web:', kind: 'chat' },
 } as const
 type OffSlack = keyof typeof OFF_SLACK
 export const isOffSlack = (connector: string): connector is OffSlack => Object.hasOwn(OFF_SLACK, connector)

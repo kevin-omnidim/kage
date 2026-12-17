@@ -14,6 +14,7 @@ import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
 import { connectorSetupRows, load } from './config.ts'
+import { offlineSlack } from '../connectors/slack-offline.ts'
 import { connectFlow } from './connect-oauth.ts'
 import { connectorKeySaver } from './connector-key.ts'
 import { smsCheck } from '../connectors/sms-send.ts'
@@ -104,7 +105,7 @@ import { ownerJobs } from './owner-jobs.ts'
 import { jobBudget } from './job-budget.ts'
 import { selfCheck } from './self-check.ts'
 
-const { ENV_FILE, NAME, Title, TEAMMATES, TRUSTED_PEOPLE, TEAMMATE_EMAILS, TRUSTED_APPS, config, secrets, bot, user, slackHttp } = load()
+const { ENV_FILE, NAME, Title, TEAMMATES, TRUSTED_PEOPLE, TEAMMATE_EMAILS, TRUSTED_APPS, SLACK, config, secrets, bot, user, slackHttp } = load()
 const { harness = {}, kagelets: kl = {}, afk = {}, connectors: conn = {} } = config
 const health = connectorHealth(Date.now())
 tapLog(a => health.see(a, Date.now()))
@@ -191,7 +192,7 @@ else if (jev) log(`jev checks ${jev.agents === 'all' ? 'every listed agent' : je
 
 const profile = ownerProfile({ saved: store, say: (text, force) => owner.say(text, force) })
 const google = startGoogle({ envFile: ENV_FILE, dir: DIR, config, connected: !!secrets.google?.refresh, saved: store, profile, say: text => owner.say(text) })
-const slack = await connectSlack({
+const slack: Awaited<ReturnType<typeof connectSlack>> = !SLACK ? offlineSlack(NAME, DIR) : await connectSlack({
   saved: store, catchUpMax: () => config.tripwires?.catchUpMax || 1000, dir: DIR, appToken: secrets.slack?.app ?? undefined, http: slackHttp, userToken: secrets.slack!.user!, bot, user, name: NAME, title: Title, askOtherAgents: asksOtherAgents(config), teammates: TEAMMATES, trusted: TRUSTED_PEOPLE, apps: TRUSTED_APPS,
   hub: { ownerSpoke: at => profile.spoke(at), deliver, stop: (c, cut, by) => {
       const key = sessionKey(c, { lane: 'main' })
@@ -249,7 +250,7 @@ const sdk = sdkLib ? sdkSessions({
   deferred, live,
   hub: () => d,
   tools: (key, send, approve, turn) => sessionTools({
-    profile, google: google.api, title: Title, bot, user, owner: () => slack.ids.owner, botDm: () => slack.ids.botDm, dir: DIR, ledgers, send, memory: MEM, turn, cardOut: waCardsOut.send, appHolds: appKeep.holds, appLater: appKeep.card,
+    profile, google: google.api, title: Title, bot, user, owner: () => slack.ids.owner, botDm: () => slack.ids.botDm, dir: DIR, ledgers, send, memory: MEM, turn, askOwner: SLACK ? undefined : p => web ? web.approval(key, p) : Promise.reject(new Error('no web chat')), cardOut: waCardsOut.send, appHolds: appKeep.holds, appLater: appKeep.card,
     schedules: { add: j => jobs.add(key, j, Date.now()), remove: id => jobs.remove(key, id), removeAnywhere: jobs.removeAnywhere, list: () => schedules.list(key), hookUrl: id => jobs.hookUrl(id), tune: (id, t) => schedules.tune(key, id, t, Date.now()), restore: id => jobs.swaps.restore(key, id, Date.now()), move: (id, to) => schedules.move(key, id, to, Date.now()), measures: kag.jobGoals }, ownerChannel: () => config.owner?.channel,
     afk: slack.afk?.command,
     follow: slack.follow,
@@ -324,8 +325,8 @@ const schedules = scheduler({ store, failed, activeKagelet: kag.active, jobState
 })
 importCrons(DIR, runningAtStart.size, schedules, t => void owner.say(t))
 
-const { meeting, email, voice, siri, sms, replies, replayOf, jobs, clock } = startConnectors({ posted: (cells, kind) => ledgers.add('posted', cells, kind), cardOpen: key => deferred.pending(key, Date.now()), secrets, conn, store, slack, bot, ping: pingThread, say: owner.say, ownerAnswer: waCardsOut.answer, ownerSpoke: at => profile.spoke(at), NAME, CODE, DIR, d, inbox, deliver, placeOf, failed, emails: TEAMMATE_EMAILS, schedules, event: ledgers.event, ledgers, tripwires: config.tripwires })
-listenForCommands(slack.transport, { user, team: slack.ids.team!, commands: COMMANDS, ledgers })
+const { meeting, email, voice, siri, sms, web, replies, replayOf, jobs, clock } = startConnectors({ posted: (cells, kind) => ledgers.add('posted', cells, kind), cardOpen: key => deferred.pending(key, Date.now()), secrets, conn, store, slack, bot, ping: pingThread, say: owner.say, ownerAnswer: waCardsOut.answer, ownerSpoke: at => profile.spoke(at), NAME, CODE, DIR, d, inbox, deliver, placeOf, failed, verdict: (id, b) => { ownerVerdict(id, b) }, emails: TEAMMATE_EMAILS, schedules, event: ledgers.event, ledgers, tripwires: config.tripwires })
+if (SLACK) listenForCommands(slack.transport, { user, team: slack.ids.team!, commands: COMMANDS, ledgers })
 
 function failed(m: ToSession) {
   if (m.type !== 'task') return

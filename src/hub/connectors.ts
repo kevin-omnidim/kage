@@ -10,6 +10,7 @@ import { connectMeeting } from '../connectors/meeting.ts'
 import { connectVoice } from '../connectors/voice.ts'
 import { connectSiri, siriTitle, siriWords } from '../connectors/siri.ts'
 import { connectSms } from '../connectors/sms.ts'
+import { connectWeb } from '../connectors/web.ts'
 import { smsSender } from '../connectors/sms-send.ts'
 import { hubFiles } from '../runtime/config-files.ts'
 import { openSmsStore } from '../runtime/sms-store.ts'
@@ -37,7 +38,7 @@ type Options = {
   ownerSpoke?: (at: number) => void
   NAME: string; CODE: string; DIR: string; d: Dispatcher<ToSession>; inbox: Inbox; emails: string[]
   deliver: (c: Conversation, task: Task, place: string, lane?: Lane, by?: string) => Delivery
-  placeOf: (key: string) => string; failed: (m: ToSession) => void
+  placeOf: (key: string) => string; failed: (m: ToSession) => void; verdict?: (id: string, behavior: 'allow' | 'deny') => void
   posted: (cells: string[], kind: string) => void; cardOpen: (key: string) => boolean
   schedules: Parameters<typeof startJobEvents>[0]['schedules']; event: Parameters<typeof startJobEvents>[0]['event']; ledgers: Parameters<typeof startJobEvents>[0]['ledgers']; tripwires: Config['tripwires']
 }
@@ -66,6 +67,10 @@ export function startConnectors(o: Options) {
   })
 
   const sms = startSms(o)
+  const web = connectWeb({
+    web: { ...conn.web, token: secrets.webToken }, name: NAME, dir: DIR, deliver, verdict: o.verdict ?? (() => {}),
+    failed: task => void o.say(startFailedNote(task.meta.place, d.lastStartError())),
+  })
   const jobs = startJobEvents({ store, inbox, ping: o.ping, notify: text => void o.say(text), schedules: o.schedules, event: o.event, ledgers: o.ledgers, tripwires: o.tripwires })
 
   const replies = {
@@ -78,12 +83,13 @@ export function startConnectors(o: Options) {
     sms: (key: string, text: string) => void sms?.connector.reply(key, text),
     gh: (key: string, text: string) => void github?.comment(key, text),
     ghtag: (key: string, text: string) => void github?.commentTagged(key, text),
+    web: (key: string, text: string, file?: string) => web?.reply(key, text, file),
   }
   function replayOf(connector: string): ((source: string, payload: string) => Promise<unknown>) | undefined {
     return ({ slack: slack.replay, github: github?.replay, meeting: meeting?.replay, whatsapp: whatsapp?.replay, sms: sms?.connector.replay, hook: jobs.replay } as Record<string, ((source: string, payload: string) => Promise<unknown>) | undefined>)[connector]
   }
 
-  return { github, meeting, email, voice, siri, whatsapp, sms, replies, replayOf, jobs, clock }
+  return { github, meeting, email, voice, siri, whatsapp, sms, web, replies, replayOf, jobs, clock }
 }
 
 function startSiri(o: Options) {

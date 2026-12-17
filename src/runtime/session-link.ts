@@ -22,13 +22,13 @@ import type { Updated } from './self-update.ts'
 import { awayCommand, type AfkCommand } from '../core/afk.ts'
 import type { scheduler } from './scheduler.ts'
 
-const REPLY_PREFIX: Record<ChannelReply['type'], string> = { mail: 'mail:', wa: 'wa:', voice: 'voice:', sms: 'sms:', gh: 'gh:', ghtag: '' }
+const REPLY_PREFIX: Record<ChannelReply['type'], string> = { mail: 'mail:', wa: 'wa:', voice: 'voice:', sms: 'sms:', gh: 'gh:', ghtag: '', web: 'web:' }
 type Reply = (key: string, text: string) => void
-type Replies = Record<Exclude<ChannelReply['type'], 'ghtag'>, Reply> & { ghtag?: Reply }
+type Replies = Record<Exclude<ChannelReply['type'], 'ghtag' | 'web'>, Reply> & { ghtag?: Reply; web?: (key: string, text: string, file?: string) => void }
 const isReplyType = (t: unknown): t is ChannelReply['type'] => typeof t === 'string' && Object.hasOwn(REPLY_PREFIX, t)
 
 export function routeReply(key: string, m: ChannelReply, o: Replies) {
-  if (key.startsWith(REPLY_PREFIX[m.type])) o[m.type]?.(key, m.text)
+  if (key.startsWith(REPLY_PREFIX[m.type])) (o[m.type] as ((key: string, text: string, file?: string) => void) | undefined)?.(key, m.text, m.file)
 }
 
 const holdFile = (dir: string, key: string) => join(dir, 'held', encodeURIComponent(key))
@@ -280,7 +280,7 @@ function fromSession({ d, o }: Link, { key }: Conn, m: Msg) {
   if (m.type === 'permission' && typeof m.id === 'string') {
     d.permission(key, m.id)
   } else if (isReplyType(m.type) && typeof m.text === 'string') {
-    routeReply(key, { type: m.type, text: m.text }, o)
+    routeReply(key, { type: m.type, text: m.text, ...(m.type === 'web' && typeof m.file === 'string' && { file: m.file }) }, o)
   } else if (m.type === 'schedule') {
     const j = m as Partial<{ id: string; cron: string; prompt: string; recurring: boolean; lane: boolean; model: string; probe: ProbeArg; shadow: { of: string; live: string } }>
     if (typeof j.id === 'string' && typeof j.cron === 'string' && typeof j.prompt === 'string') {

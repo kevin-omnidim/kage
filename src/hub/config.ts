@@ -19,7 +19,7 @@ export function load() {
     noteExit(dirname(ENV_FILE), 'crash', `settings refused: ${ok.error}`)
     process.exit(1)
   }
-  const { name: NAME, teammates: TEAMMATES, trusted: TRUSTED_PEOPLE, emails: TEAMMATE_EMAILS, apps: TRUSTED_APPS } = ok
+  const { name: NAME, teammates: TEAMMATES, trusted: TRUSTED_PEOPLE, emails: TEAMMATE_EMAILS, apps: TRUSTED_APPS, slack: SLACK } = ok
   return {
     ENV_FILE,
     config: settings.config,
@@ -30,9 +30,10 @@ export function load() {
     TRUSTED_PEOPLE,
     TEAMMATE_EMAILS,
     TRUSTED_APPS,
+    SLACK,
     slackHttp: slackTransport(settings) === 'http' ? { secret: settings.secrets.slack!.signing!, port: SLACK_PORT } : undefined,
-    bot: new WebClient(settings.secrets.slack!.bot!, { logger, slackApiUrl: `${SLACK_API}/` }),
-    user: new WebClient(settings.secrets.slack!.user!, { logger, slackApiUrl: `${SLACK_API}/` }),
+    bot: new WebClient(settings.secrets.slack?.bot ?? undefined, { logger, slackApiUrl: `${SLACK_API}/` }),
+    user: new WebClient(settings.secrets.slack?.user ?? undefined, { logger, slackApiUrl: `${SLACK_API}/` }),
   }
 }
 

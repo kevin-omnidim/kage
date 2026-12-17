@@ -6,7 +6,7 @@ import { findSecret, safeReply, splitForSlack } from '../../core/outbound.ts'
 import type { KageTool, ToolContext } from '../kage-tools.ts'
 import { editCanvasTool, makeCanvasTool } from './slack-canvas.ts'
 import { messagePeopleTool, NOT_MEMBER, outgoingRefusal, postAsOwnerTool } from './slack-people.ts'
-import { replyTool } from './slack-reply.ts'
+import { HUB_DOWN, replyTool } from './slack-reply.ts'
 
 export function slackTools(c: ToolContext): KageTool[] {
   return [
@@ -29,7 +29,7 @@ function sendFileTool(c: ToolContext): KageTool {
   const { Title, s, o } = c
   return {
     name: 'send_file',
-    description: 'Attach a file to the thread a task came from: a CSV for a table too long for a message or one the reader will keep or copy into a sheet, a PNG for a chart. Post the short answer with reply as well.',
+    description: 'Attach a file to the thread a task came from: a CSV for a table too long for a message or one the reader will keep or copy into a sheet, a PNG for a chart. In a web chat, any document, sheet, PDF or image up to 10 MB. Post the short answer with reply as well.',
     shape: {
       channel: s.describe('channel attribute from the task tag'),
       thread_ts: s.describe('thread_ts attribute from the task tag'),
@@ -42,6 +42,12 @@ function sendFileTool(c: ToolContext): KageTool {
       const real = fileInFolder(a.path, folder)
       if (!real) return { isError: true, text: `refused: send only a file you wrote in this thread's files folder, ${folder}/` }
       const type = extname(real).toLowerCase()
+      if (a.channel === 'web') {
+        if (statSync(real).size > 10 * 1024 * 1024) return { isError: true, text: 'refused: a web chat file is up to 10 MB' }
+        if (['.csv', '.txt', '.md', '.json', '.html', '.xml', '.yaml', '.yml', '.sql', '.log'].includes(type) && findSecret(readFileSync(real, 'utf8'))) return { isError: true, text: 'refused: the file looks like it holds a secret. Leave it out of the file.' }
+        if (c.o.send({ type: 'web', text: '', file: real }) === false) return { isError: true, text: HUB_DOWN }
+        return { text: `${basename(real)} is in the chat for them to download` }
+      }
       if (type !== '.csv' && type !== '.png') return { isError: true, text: 'refused: send a .csv (it opens in Excel and Google Sheets) or a .png' }
       const csv = type === '.csv' ? readFileSync(real, 'utf8') : ''
       const secret = findSecret(csv) || (/(^|,)\s*"?[^,\n]*(password|passwd|secret|token|api.?key)/i.test(csv.split('\n')[0]!) && 'password or key column')

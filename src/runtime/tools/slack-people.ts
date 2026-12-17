@@ -25,7 +25,7 @@ export function messagePeopleTool(c: ToolContext): KageTool {
       const a = args as PeopleArgs
       const key = `${a.channel}:${a.thread_ts}`
       const fromPhone = a.channel === 'whatsapp' && c.ownerOnly(a)
-      if (!c.taskChannels.has(a.channel) || a.channel === 'email' || (a.channel === 'whatsapp' && !fromPhone) || (a.channel === 'voice' && !c.ownerOnly(a))) return { isError: true, text: 'refused: only a task from a Slack thread or the owner\'s own call may message people' }
+      if (!c.taskChannels.has(a.channel) || a.channel === 'email' || a.channel === 'web' || (a.channel === 'whatsapp' && !fromPhone) || (a.channel === 'voice' && !c.ownerOnly(a))) return { isError: true, text: 'refused: only a task from a Slack thread or the owner\'s own call may message people' }
       const refusal = peopleRefusal(c, a)
       if (refusal) return { isError: true, text: refusal }
       const asker = c.ownerNow(key) ? undefined : c.askers.get(key) ?? { id: '', name: 'A teammate' }

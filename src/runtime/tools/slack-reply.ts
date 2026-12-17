@@ -12,7 +12,7 @@ type ReplyArgs = { channel: string; thread_ts: string; text: string; private?: b
 
 const MARKS = { ack: '', question: 'scroll', answer: 'dagger_knife', done: 'crossed_swords' } as const
 const ASKED_OWNER_ALREADY = 'not sent: you already asked the owner once in this thread and they replied, so their messages since are the answer. Decide it yourself and report after. A one-way step goes through its approval card, not a new ask. Post the reply again without waiting.'
-const HUB_DOWN = 'not sent: Kage is restarting. Wait a few seconds and send it again.'
+export const HUB_DOWN = 'not sent: Kage is restarting. Wait a few seconds and send it again.'
 
 export function replyTool(c: ToolContext): KageTool {
   const dmLinkHeld = dmLinkGuard()
@@ -86,6 +86,11 @@ function followedRefusal(c: ToolContext, a: ReplyArgs) {
 
 const OFF_SLACK_REPLIES: Record<string, (c: ToolContext, a: ReplyArgs, key: string) => Promise<Result | undefined> | Result | undefined> = {
   mac: () => ({ text: 'shown in the Kage app' }),
+  web(c, a) {
+    if (a.private) return { isError: true, text: 'refused: a web chat has no private reply; it is already one person' }
+    if (c.o.send({ type: 'web', text: a.text }) === false) return { isError: true, text: HUB_DOWN }
+    return { text: 'shown in the web chat' }
+  },
   voice(c, a) {
     if (a.private) return { isError: true, text: 'refused: a voice call has no private reply' }
     if (c.o.send({ type: 'voice', text: a.text }) === false) return { isError: true, text: HUB_DOWN }
