@@ -137,7 +137,7 @@ type SessionOptions = {
   trust?: { mode: () => TrustMode; lines: () => TrustLine[] }
   approve?: (tool: string, description: string, input: Record<string, unknown>) => Promise<boolean>
   event?: (kind: EventKind, detail: string) => void
-  browser?: { call(op: string, args: Record<string, unknown>): Promise<unknown>; block: string[] }
+  browser?: { call(op: string, args: Record<string, unknown>): Promise<unknown>; block: string[]; ask?: 'major' | 'never' }
   meetbot?: { join(link: string): string }
   google?: Pick<GoogleApi, 'search' | 'read' | 'upcoming'>
   profile?: { block(): string; set(key: FactKey, value: string, source: Source): void; forget(key: FactKey): void }
