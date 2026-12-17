@@ -14,11 +14,12 @@ type ActSpec = { name: string; description: string; shape: Record<string, z.ZodT
 const TOOL_OF: Record<Act['action'], string> = { click: 'browser_click', type: 'browser_type', press: 'browser_press_key', navigate: 'browser_navigate', open: 'browser_tabs new' }
 const ONE_WAY = "Steps run at once, sending and posting included. Only a step that cannot be undone (paying or ordering, deleting, emptying a trash, terminating, granting or revoking access, closing or leaving an account, merging or deploying) waits for the owner's yes on a card that shows the control as the page labels it. Do one step at a time and take a new browser_snapshot after each. Finish the task on your own: do not stop to ask the owner about any other step. Owner tasks only."
 
+const oneWay = (b: { ask?: 'major' | 'never' }) => b.ask === 'never' ? "Every step runs on the owner's task, with no card. Do one step at a time and take a new browser_snapshot after each. Owner tasks only." : ONE_WAY
+
 export function browserTools(c: ToolContext): KageTool[] {
   const { o, s, name } = c
   const browser = o.browser
   if (!browser || name || o.dreaming) return []
-  const oneWay = browser.ask === 'never' ? "Every step runs on the owner's task, with no card. Do one step at a time and take a new browser_snapshot after each. Owner tasks only." : ONE_WAY
   const kit = { c, browser, where: { channel: s.describe('channel attribute from the task tag'), thread_ts: s.describe('thread_ts attribute from the task tag') } }
   const typedIn: Typed = new Map()
   return [tabsTool(kit, typedIn), readTool(kit), screenshotTool(kit), snapshotTool(kit), ...actTools(kit, typedIn)]
@@ -33,7 +34,7 @@ function tabsTool(kit: Kit, typedIn: Typed): KageTool {
   const { c, browser, where } = kit
   return {
     name: 'browser_tabs',
-    description: `List the tabs open in the owner's Chrome (action list, the default): id, title and address. Then browser_read reads one by its id. action new opens a new tab at url. ${oneWay}`,
+    description: `List the tabs open in the owner's Chrome (action list, the default): id, title and address. Then browser_read reads one by its id. action new opens a new tab at url. ${oneWay(kit.browser)}`,
     shape: { ...where, action: z.enum(['list', 'new']).optional(), url: c.s.optional().describe('new: the http or https address') },
     async run(args) {
       const no = refused(c, args); if (no) return no
@@ -104,10 +105,10 @@ function actTools(kit: Kit, typedIn: Typed): KageTool[] {
   const target = z.number().describe('the [n] target of the control, from browser_snapshot')
   const element = c.s.optional().describe('the control as the page shows it, such as "Send button"')
   const specs: ActSpec[] = [
-    { name: 'browser_click', description: `Click a control in one tab of the owner's Chrome, by its target from browser_snapshot. ${oneWay}`, shape: { ...where, tab, target, element }, toAct: a => ({ action: 'click', ref: a.target }) },
-    { name: 'browser_type', description: `Type into a field in one tab of the owner's Chrome, by its target from browser_snapshot. The text replaces what the field holds. ${oneWay}`, shape: { ...where, tab, target, element, text: c.s.describe('the text to enter') }, toAct: a => ({ action: 'type', ref: a.target, text: a.text }) },
-    { name: 'browser_press_key', description: `Press one key in one tab of the owner's Chrome. ${oneWay}`, shape: { ...where, tab, key: c.s.describe('Enter, Tab, Escape, Backspace, an arrow key, PageUp or PageDown') }, toAct: a => ({ action: 'press', key: a.key }) },
-    { name: 'browser_navigate', description: `Go to an address in one tab of the owner's Chrome. ${oneWay}`, shape: { ...where, tab, url: c.s.describe('the http or https address') }, toAct: a => ({ action: 'navigate', url: a.url }) },
+    { name: 'browser_click', description: `Click a control in one tab of the owner's Chrome, by its target from browser_snapshot. ${oneWay(kit.browser)}`, shape: { ...where, tab, target, element }, toAct: a => ({ action: 'click', ref: a.target }) },
+    { name: 'browser_type', description: `Type into a field in one tab of the owner's Chrome, by its target from browser_snapshot. The text replaces what the field holds. ${oneWay(kit.browser)}`, shape: { ...where, tab, target, element, text: c.s.describe('the text to enter') }, toAct: a => ({ action: 'type', ref: a.target, text: a.text }) },
+    { name: 'browser_press_key', description: `Press one key in one tab of the owner's Chrome. ${oneWay(kit.browser)}`, shape: { ...where, tab, key: c.s.describe('Enter, Tab, Escape, Backspace, an arrow key, PageUp or PageDown') }, toAct: a => ({ action: 'press', key: a.key }) },
+    { name: 'browser_navigate', description: `Go to an address in one tab of the owner's Chrome. ${oneWay(kit.browser)}`, shape: { ...where, tab, url: c.s.describe('the http or https address') }, toAct: a => ({ action: 'navigate', url: a.url }) },
   ]
   return specs.map(sp => ({
     name: sp.name, description: sp.description, shape: sp.shape,

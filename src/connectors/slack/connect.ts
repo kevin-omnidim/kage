@@ -226,8 +226,7 @@ function control(k: Slack, m: SlackMessage, t: Control) {
   }
   if (t.kind === 'dream') {
     k.react(m.channel, m.ts, PICKED_UP)
-    const said = await o.hub.dream?.()
-    return void (said && k.notifyOwner(said))
+    return void o.hub.dream?.().then(said => { if (said) void k.notifyOwner(said) })
   }
   if (t.kind === 'status') {
     k.react(m.channel, m.ts, PICKED_UP)
