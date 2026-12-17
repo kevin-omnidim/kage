@@ -50,7 +50,7 @@ export type SdkOptions = {
   trustedNow?: (person: string) => boolean
   toHub: (key: string, m: ChannelReply) => void
   options: Options
-  ownerMemory: string; ownMemory?: string; sharedTools?: readonly string[]
+  ownerMemory: string; ownMemory?: string; sharedTools?: readonly string[]; privateDirs?: readonly string[]
   readToken?: string
   codeDir: string; sandbox?: (ownerThread: boolean) => boolean; commandOutput?: () => number | undefined; compactTokens?: () => number | undefined
   envFile: string
@@ -111,7 +111,7 @@ function queryOptions(h: Hub, key: string, s: Session, full: boolean, resumed: b
   const budget = o.budgetOf?.(key)
   const grant = o.grantOf?.(key)
   const owners = !full && !s.connectors ? o.lean?.() : undefined
-  const walled = protectConfig(o.envFile, o.codeDir, undefined, shellGrant(grant) ? 'kagelet' : o.sandbox?.(s.ownerThread) === true)
+  const walled = protectConfig(o.envFile, o.codeDir, undefined, shellGrant(grant) ? 'kagelet' : o.sandbox?.(s.ownerThread) === true, o.privateDirs)
   const ssmToken = grant ? undefined : o.ssm?.issue(key, s.ownerThread)
   const keysToken = grant ? undefined : o.keys?.issue(key, s.ownerThread)
   const read = s.ownerThread && !grant && o.readToken ? { KAGE_READ_TOKEN: o.readToken } : {}

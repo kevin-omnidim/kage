@@ -226,7 +226,7 @@ void nameUnnamed(store, slack.placeOf)
 const { key: OWNER_KEY, made: OWNER_KEY_IS_NEW } = ownerKey(DIR)
 const tmux = tmuxPanes({
   name: NAME, envFile: ENV_FILE, claude: CLAUDE,
-  settings: () => ({ autoMemoryDirectory: MEM.own, ...protectConfig(ENV_FILE, CODE, undefined, config.harness?.sandbox === true) }),
+  settings: () => ({ autoMemoryDirectory: MEM.own, ...protectConfig(ENV_FILE, CODE, undefined, config.harness?.sandbox === true, config.harness?.privateDirs ?? []) }),
   ssm: { sock: SSM_SOCK, shim: SSM_SHIM, issue: key => ssm.issue(key), drop: key => ssm.drop(key) },
   ownerKey: OWNER_KEY,
   idOf: key => d.saved()[key],
@@ -269,7 +269,7 @@ const sdk = sdkLib ? sdkSessions({
   toHub: (key, m) => routeReply(key, m, replies),
   options: sessionOptions(sdkLib.claude),
   onMcp: q => { if (needs.watching()) void mcpStatus(q).then(needs.seen).catch(e => log('mcp status failed', e)) },
-  ownerMemory: MEM.owner, ownMemory: MEM.own, sharedTools: config.sharedTools,
+  ownerMemory: MEM.owner, ownMemory: MEM.own, sharedTools: config.sharedTools, privateDirs: config.harness?.privateDirs ?? [],
   envFile: ENV_FILE,
   codeDir: CODE, readToken: readToken(OWNER_KEY), sandbox: owner => sandboxed(config.harness?.sandbox, owner), commandOutput: () => config.harness?.commandOutputChars, compactTokens: () => config.harness?.compactTokens,
   ssm: { sock: SSM_SOCK, shim: SSM_SHIM, issue: (key, owner) => ssm.issue(key, owner), drop: key => ssm.drop(key) }, steps,
