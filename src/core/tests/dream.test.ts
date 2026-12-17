@@ -29,18 +29,14 @@ test('a dream runs every night, between 02:00 and 06:00 local time, only when ev
 test('a night the Mac slept through: the dream runs at the next quiet moment, any hour, and says it is late', () => {
   const ist = (s: string) => Date.parse(`${s}+05:30`)
   const last = ist('2026-12-15T00:40:00')
-  // window 00:00-04:00 on 16 Dec passed with the Mac off; it wakes at 09:15
   assert.equal(dreamMissed(ist('2026-12-16T09:15:00'), last, 0), true)
   assert.equal(dreamDue(ist('2026-12-16T09:15:00'), last, true, undefined, false, 0), true)
   assert.equal(dreamDue(ist('2026-12-16T09:15:00'), last, false, undefined, false, 0), false)
-  // the window is still open, or the last dream ran in it: not late
   assert.equal(dreamMissed(ist('2026-12-16T03:00:00'), last, 0), false)
   assert.equal(dreamMissed(ist('2026-12-16T09:15:00'), ist('2026-12-16T00:30:00'), 0), false)
   assert.equal(dreamDue(ist('2026-12-16T09:15:00'), ist('2026-12-16T00:30:00'), true, undefined, false, 0), false)
-  // never dreamt yet, or the 12-hour gap still holds: not late
   assert.equal(dreamMissed(ist('2026-12-16T09:15:00'), undefined, 0), false)
   assert.equal(dreamDue(ist('2026-12-16T09:15:00'), ist('2026-12-15T23:00:00'), true, undefined, false, 0), false)
-  // the default 02:00 window, with learned owner hours
   assert.equal(dreamDue(ist('2026-12-16T15:00:00'), ist('2026-12-15T03:00:00'), true, false), true)
   assert.equal(closedWindow(ist('2026-12-16T03:59:00'), 0), ist('2026-12-15T00:00:00'))
   assert.equal(closedWindow(ist('2026-12-16T04:00:00'), 0), ist('2026-12-16T00:00:00'))

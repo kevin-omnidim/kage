@@ -17,7 +17,6 @@ export function dreamDue(now: number, last: number | undefined, quiet: boolean, 
   return start !== undefined || off === undefined || (!off && (last === undefined || now - last >= DAY)) ? fixed : !!off
 }
 
-// The start of the newest 4-hour dream window that has already closed.
 export function closedWindow(now: number, start = 2): number {
   const d = new Date(now)
   d.setHours(start, 0, 0, 0)
@@ -25,7 +24,6 @@ export function closedWindow(now: number, start = 2): number {
   return d.getTime()
 }
 
-// A whole window closed with no dream after the last one: the Mac was off or asleep through it, so dream at the next quiet moment.
 export const dreamMissed = (now: number, last: number | undefined, start?: number) => last !== undefined && last < closedWindow(now, start)
 
 export function missedLine(now: number, last: number, start = 2): string {

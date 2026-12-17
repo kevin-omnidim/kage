@@ -18,7 +18,7 @@ import { keepSocketUp, writeSlackStatus } from './socket.ts'
 import { slackHttp, type SlackIntake } from './http.ts'
 import type { JevAfk, JevCheck, Triage } from '../jev.ts'
 import { heardLine, writeHeard } from './heard.ts'
-import { alertConfig, alertTask, type AlertSettings } from '../../core/alerts.ts'
+import { alertWaker, type AlertSettings } from '../../core/alerts.ts'
 import { emptyRoom } from '../../runtime/claude-once.ts'
 import type { Inbox, Saved } from '../../runtime/store.ts'
 import { channelHistory, type ChannelHistory, type ChannelPost } from '../../runtime/channel-watch.ts'
@@ -69,7 +69,7 @@ type Options = {
 }
 
 type Slack = {
-  alerts: ReturnType<typeof alertConfig>; alertWoke: Map<string, number>
+  alert: ReturnType<typeof alertWaker>
   o: Options; ids: Ids; bot: WebClient; user: WebClient; dir: Directory; ownerName: string
   react(channel: string, ts: string, name: string): Promise<boolean>
   unreact(channel: string, ts: string, name: string): void
@@ -100,10 +100,8 @@ export async function connectSlack(o: Options) {
   const { ids, botUser } = await slackIds(o)
   const dir = slackDirectory(user, ids, o.title)
   const ownerName = (await dir.nameOf(ids.owner)).split(' ')[0] || 'the owner'
-  const alerts = alertConfig(o.alerts)
-  if (alerts) log('error' in alerts ? `alerts are off: ${alerts.error}` : `alerts from ${alerts.apps.join(', ')} matching /${alerts.match.source}/ wake Kage`)
   const k: Slack = {
-    alerts, alertWoke: new Map(), o, ids, bot, user, dir, ownerName, replaying: new Set(), loops: loopGuard({ perWindow: 20, windowMs: 60_000, hops: 4 }),
+    alert: alertWaker(o.alerts, log), o, ids, bot, user, dir, ownerName, replaying: new Set(), loops: loopGuard({ perWindow: 20, windowMs: 60_000, hops: 4 }),
     react: (channel, ts, name) => (channel === ids.botDm ? bot : user).reactions.add({ channel, timestamp: ts, name }).then(() => true, () => false),
     unreact: (channel, ts, name) => void (channel === ids.botDm ? bot : user).reactions.remove({ channel, timestamp: ts, name }).catch(() => {}),
     notifyOwner: (text, noted = true) => { if (noted) o.hub.noted?.(text); return bot.chat.postMessage({ channel: ids.botDm, text }).then(() => { o.hub.sent?.(`notice:${noticeOf(text)}`, ids.botDm); return true }, e => (log('owner DM failed', e?.data?.error ?? e), false)) },
@@ -179,7 +177,7 @@ const postHeard = (k: Slack, m: SlackMessage, said: string) =>
 async function onMessage(k: Slack, m: SlackMessage, failed: (task: Task) => Promise<boolean>) {
   const { o, ids } = k
   if (isChannelPost(k, m)) try { o.hub.channelPost?.(postOf(k, m)) } catch (e) { log('channel post hook failed', e) }
-  const t = (k.alerts && !('error' in k.alerts) ? alertTask(m, k.alerts, k.alertWoke, Date.now()) : undefined) ?? classify(m, ids, cardOf(k, m), m.thread_ts ? o.hub.kageletsIn?.(m.channel, m.thread_ts) ?? [] : [])
+  const t = k.alert(m, Date.now()) ?? classify(m, ids, cardOf(k, m), m.thread_ts ? o.hub.kageletsIn?.(m.channel, m.thread_ts) ?? [] : [])
   if (t.kind !== 'kagelet-ask' && await k.follow?.heard(m)) return
   k.afk?.heard(m)
   const spoke = m.user === ids.owner && typedByPerson(m) && m.channel !== ids.botDm ? ownerReplyAt(m, { replayed: k.replaying.has(m.ts), now: Date.now() }) : undefined
@@ -224,10 +222,7 @@ function control(k: Slack, m: SlackMessage, t: Control) {
     const said = o.hub.ownerInbox?.(t) ?? Promise.resolve('The inbox is not running.')
     return void said.then(text => bot.chat.postMessage({ channel: m.channel, thread_ts: m.thread_ts ?? m.ts, text })).then(() => o.hub.sent?.('notice:inbox', m.channel), e => log('could not answer an inbox command', e?.data?.error ?? e))
   }
-  if (t.kind === 'dream') {
-    k.react(m.channel, m.ts, PICKED_UP)
-    return void o.hub.dream?.().then(said => { if (said) void k.notifyOwner(said) })
-  }
+  if (t.kind === 'dream') { k.react(m.channel, m.ts, PICKED_UP); return void o.hub.dream?.().then(said => { if (said) void k.notifyOwner(said) }) }
   if (t.kind === 'status') {
     k.react(m.channel, m.ts, PICKED_UP)
     return void k.notifyOwner(o.hub.status())

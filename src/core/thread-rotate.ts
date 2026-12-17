@@ -19,7 +19,6 @@ export function contextTokens(lines: string[]): number | undefined {
   return undefined
 }
 
-// Side keys run in their own lanes; the dream is the one side key that resumes every night, so it rotates too.
 export const rotateDue = (key: string, tokens: number | undefined, limit: number) =>
   limit > 0 && (!key.includes('#') || key === DREAM_KEY) && tokens !== undefined && tokens >= limit
 
