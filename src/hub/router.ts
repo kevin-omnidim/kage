@@ -96,7 +96,7 @@ import { threadRotator } from '../runtime/thread-rotate.ts'
 import { startTelemetry } from './telemetry.ts'
 import { noticeOf, ownerLines } from '../core/messages.ts'
 import { postEvent } from '../core/post-kinds.ts'
-import { answersInThread, blockedTask, planDrop } from '../core/blocks.ts'
+import { answersInThread, blockedTask, planDrop, unpostedNudges } from '../core/blocks.ts'
 import { approvalPreview } from '../core/preview.ts'
 import { answeredAsk, cardPosted, openWaiting, unanswered, waitingRows } from '../core/ledgers.ts'
 import { ghIssueLinks, ghWorkResults, issueReporter } from '../runtime/issue-report.ts'
@@ -284,7 +284,7 @@ const sdk = sdkLib ? sdkSessions({
   budgetOf: kag.budgetOf,
   modelOf: key => modelFor(key, config.harness?.jobModel, k => k.includes('#side-kdream-') ? DEFAULT_MODEL : k.startsWith('voice:') && config.connectors?.voice?.model ? config.connectors.voice.model : kag.modelOf(k), id => store.schedules().find(s => s.id === id)?.model),
   onBlocked: blocked, onDropped: dropped,
-  onTurn: (key, tasks, limit, done) => limits.turn(key, tasks, limit, Date.now(), done),
+  onTurn: (key, tasks, limit, done) => { limits.turn(key, tasks, limit, Date.now(), done); if (done) for (const n of unpostedNudges(tasks, ledgers.text('posted'))) d.task(key, n, Date.now()) },
   grantOf: kag.grantOf, allowOf: kag.allowOf, reviewHeld: kag.reviewHeld,
   onTool: (key, tool, refused) => runs.emit(key, refused ? 'refusal' : 'tool', refused ? `${tool}: ${refused}` : tool),
 }) : undefined
