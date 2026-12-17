@@ -5,6 +5,7 @@ import { selfReview } from '../core/ledgers.ts'
 import { chatText, dreamDue, dreamTask, openFlags, stalledResults, threadsSince, workResultLines, type Dismissal, type DreamLimits, type DreamSend, type Trend, type WorkResult } from '../core/dream.ts'
 import { applyLessons, writeNote } from '../runtime/dream-lessons.ts'
 import { MAIN_CHAT } from '../core/conversations.ts'
+import { ownerLines } from '../core/messages.ts'
 import { appPromiseRow, knownAppPromise, checkPromises, promiseRow, type OwnerPromise } from '../core/promises.ts'
 import { ownerMessages, ownerText, plain } from '../core/owner-words.ts'
 import { checkReplies, REPLIES_NOTE, repliesNote, replyRow, type ReplyPattern } from '../core/reply-patterns.ts'
@@ -57,10 +58,11 @@ async function linkedWork(o: Options, since: string, now: number): Promise<strin
 
 const linkedWorkOrNone = (o: Options, since: string, now: number) => linkedWork(o, since, now).catch((e: unknown) => { log('dream could not read linked work', e); return [] })
 
-async function dream(d: Dreams, now: number) {
+async function dream(d: Dreams, now: number, asked = false): Promise<string | undefined> {
   const { o } = d
   const last = Number(readFile(d.dreamt).trim()) || undefined
-  if (o.paused() || !dreamDue(now, last, o.quiet(now), o.off?.(now))) return
+  if (o.paused()) return asked ? ownerLines.dreamPaused() : undefined
+  if (!dreamDue(now, last, o.quiet(now), o.off?.(now), asked)) return
   const snap = snapshotMemory(o.mem.own, now)
   const since = Math.max(last ?? 0, now - DAY)
   const file = (id: string) => `${o.project}/${id}.jsonl`
@@ -78,7 +80,9 @@ async function dream(d: Dreams, now: number) {
     scheduled: true,
   })
   log('dream starts, memory saved to', snap)
-  if (o.deliver(c, task, task.meta.place, 'side-dream') !== 'failed') writeFileSync(d.dreamt, String(now), { mode: 0o600 })
+  if (o.deliver(c, task, task.meta.place, 'side-dream') === 'failed') return asked ? ownerLines.dreamFailed() : undefined
+  writeFileSync(d.dreamt, String(now), { mode: 0o600 })
+  return asked ? ownerLines.dreamStarted(threads.length) : undefined
 }
 
 const kept = (what: string, items: { why?: string; label: string }[]) => {
@@ -165,7 +169,7 @@ function kageletDreams(o: Options, now: number) {
 export function dreams(o: Options) {
   const d: Dreams = { o, dreamt: `${o.dir}/dream-sent`, ownsRepo: canPushToKage(args => new Promise((ok, no) => execFile('gh', args, { timeout: 15_000 }, (e, out) => e ? no(e) : ok(out)))) }
   return {
-    dream: (now: number) => dream(d, now),
+    dream: (now: number, asked = false) => dream(d, now, asked),
     lessons: (a: DreamSend) => lessons(o, a),
     kageletDreams: (now: number) => kageletDreams(o, now),
   }

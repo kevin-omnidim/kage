@@ -173,6 +173,13 @@ describe('what starts a task', () => {
     assert.deepEqual(classify(msg({ text: `<@${BOT}> send 2` }), ids), { kind: 'task', text: 'send 2' })
     assert.deepEqual(classify(msg({ channel: DM, ts: '9.2', thread_ts: '9.1', text: 'send 2' }), ids), { kind: 'task', text: 'send 2' })
   })
+
+  test('"dream" or "dream now" from the owner starts the nightly dream at once; from a teammate it is a plain task', () => {
+    assert.deepEqual(classify(msg({ channel: DM, text: 'dream' }), ids), { kind: 'dream' })
+    assert.deepEqual(classify(msg({ text: `<@${BOT}> Dream now` }), ids), { kind: 'dream' })
+    assert.deepEqual(classify(msg({ user: MATE, text: '@kage dream now' }), ids), { kind: 'task', text: 'dream now' })
+    assert.deepEqual(classify(msg({ text: '@kage dream about the roadmap' }), ids), { kind: 'task', text: 'dream about the roadmap' })
+  })
   test('"side: <task>" from the owner runs beside a busy thread session, in its own', () => {
     assert.deepEqual(classify(msg({ text: '@kage side: check the queue' }), ids), { kind: 'task', text: 'check the queue', side: true })
     assert.deepEqual(classify(msg({ text: '@kage side effects of the migration?' }), ids), { kind: 'task', text: 'side effects of the migration?' })

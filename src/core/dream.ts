@@ -8,7 +8,8 @@ const GAP = 12 * 3600_000
 const DAY = 24 * 3600_000
 export const DREAM_KEY = 'dm#side-dream'
 
-export function dreamDue(now: number, last: number | undefined, quiet: boolean, off?: boolean): boolean {
+export function dreamDue(now: number, last: number | undefined, quiet: boolean, off?: boolean, asked = false): boolean {
+  if (asked) return true
   const hour = new Date(now).getHours()
   const fixed = hour >= 2 && hour < 6
   const night = off === undefined || (!off && (last === undefined || now - last >= DAY)) ? fixed : off

@@ -39,6 +39,7 @@ export type Hub = {
   stop(c: Conversation, cut: boolean, by: string): string
   verdict(requestId: string, behavior: 'allow' | 'deny', always?: true): boolean
   status(): string
+  dream?(): Promise<string | undefined>
   heard(m: { chat: string; thread?: string; quoted: string }): void
   sent?(kind: string, channel: string): void
   noted?(text: string): void
@@ -222,6 +223,11 @@ function control(k: Slack, m: SlackMessage, t: Control) {
   if (t.kind === 'inbox') {
     const said = o.hub.ownerInbox?.(t) ?? Promise.resolve('The inbox is not running.')
     return void said.then(text => bot.chat.postMessage({ channel: m.channel, thread_ts: m.thread_ts ?? m.ts, text })).then(() => o.hub.sent?.('notice:inbox', m.channel), e => log('could not answer an inbox command', e?.data?.error ?? e))
+  }
+  if (t.kind === 'dream') {
+    k.react(m.channel, m.ts, PICKED_UP)
+    const said = await o.hub.dream?.()
+    return void (said && k.notifyOwner(said))
   }
   if (t.kind === 'status') {
     k.react(m.channel, m.ts, PICKED_UP)

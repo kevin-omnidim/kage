@@ -1,6 +1,9 @@
 const cut = (e: unknown) => String(e).slice(0, 120)
 
 const lines = {
+  dreamStarted: (threads: number) => `Dreaming now, on ${threads} ${threads === 1 ? 'thread' : 'threads'} since the last dream.`,
+  dreamPaused: () => 'I can\'t dream right now: Kage is paused by the usage limit. Ask again once it lifts.',
+  dreamFailed: () => 'The dream could not start a session. Try again in a minute.',
   holdsLifted: (kagelet: string, n: number) => n ? `Lifted ${n} deny ${n === 1 ? 'hold' : 'holds'} on ${kagelet}. It may ask about those steps again.` : `${kagelet} has no deny holds.`,
   emailHeld: (to: string[], reason: string, body: string) => `Held an email reply to ${to.join(', ')} (${reason}). Send it yourself if it is fine:\n${body}`,
   emailReplyFailed: (place: string, e: unknown) => `Email reply failed for ${place}: ${e}`,
@@ -64,6 +67,7 @@ type NoticeId = keyof typeof lines | keyof typeof BUILT_ELSEWHERE
 
 const KINDS: Record<NoticeId, NoticeKind> = {
   ...BUILT_ELSEWHERE,
+  dreamStarted: 'result', dreamPaused: 'notice', dreamFailed: 'incident',
   holdsLifted: 'result', emailHeld: 'notice', emailReplyFailed: 'incident', whatsappHeld: 'notice',
   githubOverCap: 'notice', githubCommentFailed: 'incident', githubNoThread: 'incident', githubNeedsPerson: 'notice', githubSweepNeedsPerson: 'notice',
   githubMergeRefused: 'incident', githubChecksDenied: 'setup', githubBadPolicy: 'setup', githubStillFailing: 'incident', githubFixSpent: 'notice', githubFailed: 'incident',
