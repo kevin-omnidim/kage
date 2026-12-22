@@ -29,7 +29,7 @@ export const Config = z.strictObject({
   version: z.literal(1),
   name: z.string().optional(),
   owner: z.strictObject({ channel: z.enum(['slack', 'whatsapp', 'app']).optional() }).optional(),
-  harness: z.strictObject({ runtime: text, route: text, cwd: text, memory: text, ownerMemory: text, privateDirs: strings, maxSessions: count, idleMinutes: count, jobModel: text, jobFreshEvery: count, jobCarry: count, jobCarryChars: count, rotateTokens: count, compactTokens: count, commandOutputChars: count, jobLaneDefault: yes, leanSessions: yes, jobCatchUpHours: count, jobCatchUpStaggerSeconds: count, sandbox: z.union([z.boolean(), z.literal('teammates')]).optional(), pluginsOff: strings }).optional(),
+  harness: z.strictObject({ runtime: text, rexPanes: yes, route: text, cwd: text, memory: text, ownerMemory: text, privateDirs: strings, maxSessions: count, idleMinutes: count, jobModel: text, jobFreshEvery: count, jobCarry: count, jobCarryChars: count, rotateTokens: count, compactTokens: count, commandOutputChars: count, jobLaneDefault: yes, leanSessions: yes, jobCatchUpHours: count, jobCatchUpStaggerSeconds: count, sandbox: z.union([z.boolean(), z.literal('teammates')]).optional(), pluginsOff: strings }).optional(),
   people: z.strictObject({
     teammates: z.array(teammate).optional(),
     agents: z.array(z.strictObject({ app: z.string(), owner: z.string().optional(), tag: z.string().optional() }).refine(a => appEntry(agentLine(a)) !== undefined)).optional(),
@@ -130,7 +130,7 @@ const partOf = (c: Config, part: keyof Parts) => {
 }
 export const KEYS: Row[] = [
   R('KAGE_NAME', 'name'),
-  R('KAGE_RUNTIME', 'harness.runtime'), R('KAGE_ROUTE', 'harness.route'), R('KAGE_CWD', 'harness.cwd'), R('KAGE_MEMORY', 'harness.memory'),
+  R('KAGE_RUNTIME', 'harness.runtime'), R('KAGE_REX_PANES', 'harness.rexPanes', onoff), R('KAGE_ROUTE', 'harness.route'), R('KAGE_CWD', 'harness.cwd'), R('KAGE_MEMORY', 'harness.memory'),
   R('KAGE_TRIPWIRES_MAX_POSTS', 'tripwires.maxPosts', int), R('KAGE_TRIPWIRES_CATCH_UP_MAX', 'tripwires.catchUpMax', int), R('KAGE_TRIPWIRES_SEEN_MAX', 'tripwires.seenMax', int),
   R('KAGE_TRIPWIRES_HOOK_PORT', 'tripwires.hookPort', int), R('KAGE_TRIPWIRES_HOOK_HOST', 'tripwires.hookHost'), R('KAGE_TRIPWIRES_HOOK_PER_HOUR', 'tripwires.hookPerHour', int),
   R('KAGE_TRIPWIRES_SWAP_AFTER', 'tripwires.swapAfter', int), R('KAGE_TRIPWIRES_SHADOW_WINDOW_MIN', 'tripwires.shadowWindowMin', int), R('KAGE_TRIPWIRES_SWAP_UNDO_DAYS', 'tripwires.swapUndoDays', int), R('KAGE_WAITING_EXPIRE_HOURS', 'waiting.expireHours', int),

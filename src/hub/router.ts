@@ -76,6 +76,7 @@ import { ownerClaude } from '../runtime/owner-claude.ts'
 import { readClaudeLogin } from '../runtime/claude-login.ts'
 import { EVENT_DAYS } from '../core/events.ts'
 import { claudeProject, tmuxPanes } from '../runtime/tmux-panes.ts'
+import { rexCommand, rexPanes } from '../runtime/rex-panes.ts'
 import { readCommand } from '../runtime/kagelets/manager.ts'
 import { kageletDeliver } from '../runtime/kagelets/notes.ts'
 import { rotate } from '../runtime/hub-log.ts'
@@ -297,7 +298,7 @@ const runningAtStart = tmux.adoptable(OWNER_KEY_IS_NEW)
 for (const [k, id] of Object.entries(saved)) if (!tmux.hasTranscript(id) && !runningAtStart.has(id)) { delete saved[k]; store.forget(k) }
 
 const onPane = new Set(Object.keys(saved).filter(k => runningAtStart.has(saved[k]!)))
-const runner = !sdk ? tmux.runner : onPane.size ? mixRunners(tmux.runner, sdk.runner, onPane) : sdk.runner
+const runner = rexPanes(!sdk ? tmux.runner : onPane.size ? mixRunners(tmux.runner, sdk.runner, onPane) : sdk.runner, { on: config.harness?.rexPanes, rex: rexCommand(), kage: `${CODE}/setup.sh`, title: Title, placeOf })
 const d: Dispatcher<ToSession> = new Dispatcher<ToSession>(runner, {
   max: MAX, idleMs: IDLE_MIN * 60_000, connectMs: (CLAUDE.includes('development-channels') ? 30 : 3) * 60_000,
   evictMs: 2 * 60_000, newId: randomUUID, saved, onSent: (key, m) => { if (sdk && !onPane.has(key) && m.type === 'task' && m.scheduled && m.job) sentToKagelet(store, key, m.job, m.replayed); const marks = m.type === 'task' && markDelivered((store.load('threadMarks') ?? {}) as Record<string, ThreadMark>, key, m, d.saved()[key]); if (marks) store.save('threadMarks', marks) }, onAccepted: (_key, m) => { const thread = m.type === 'task' ? answeredAsk(m, ledgers.text('waiting'), slack.ids.botDm) : undefined; if (thread) ledgers.add('waiting', ['answered', thread, '', '']) },
