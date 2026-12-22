@@ -85,6 +85,10 @@ Watch|kagelet pause|<kagelet>|Pause a kagelet and keep its file. The same as kag
 Watch|kagelet resume|<kagelet>|Run a kagelet again after a pause. The same as kagelet start|kage kagelet resume triage
 Watch|kagelet archive|<kagelet>|Pause a kagelet and hide it from kagelet list. Its file stays|kage kagelet archive triage
 Watch|kagelet restore|<kagelet>|Bring an archived kagelet back to the list, still paused|kage kagelet restore triage
+Bots|bot list||Every bot, what it is for and when it wakes by itself, and every group chat|kage bot list
+Bots|bot add|<name> <what it is for>|Make a bot: one chat that never ends, its own memory, a heartbeat three times a day. Edit its bot.md to change it|kage bot add scout Watches the pricing pages of our vendors
+Bots|bot chat|<name or #room>|Talk to a bot, or to a group of them, in this terminal. The bot keeps working when you close it|kage bot chat scout
+Bots|bot room|<room> <bot> <bot> [more bots]|Make a group chat of 2 to 6 bots, or change who is in it|kage bot room launch scout forge
 People|person add|<person> or <app id> <owner>|Let a person tag Kage (a mention, member id, email, name or @handle), or an agent with the person or agent it answers to|kage person add priya
 People|person rm|<person or app id>|Take a person or an agent off the list; whoever answers to them goes too|kage person rm priya
 People|person list||Who may tag Kage besides you: each person, with their agents under them|kage person list
@@ -453,6 +457,11 @@ case "${1:-}" in
       resume) [[ $# -eq 3 ]] || usage "kage kagelet resume takes one kagelet name."; node src/cli/stop.ts --resume "$3" ;;
       run|archive|restore) [[ $(words "${@:3}") -eq 1 ]] || usage "kage kagelet $2 takes one kagelet name."; node src/cli/kagelet-act.ts "$2" "${@:3}" ;;
       *) verbs kagelet ;;
+    esac ;;
+  bot) case "${2:-}" in
+      list|add|room) node src/cli/bot.ts "${@:2}" ;;
+      chat) node src/cli/bot-chat.ts "${@:3}" ;;
+      *) verbs bot ;;
     esac ;;
   relay) node src/cli/relay.ts "${@:2}" ;;
   trust) node src/cli/trust.ts "${@:2}" ;;

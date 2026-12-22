@@ -102,6 +102,7 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | `src/hub/connectors.ts` | The connectors the hub starts beside Slack (GitHub, meetings and the meeting bot, email, voice, Siri, WhatsApp, SMS), how a reply reaches each, and how a stored message replays through its own connector. |
 | `src/hub/job-events.ts` | Jobs that an event wakes: it builds the channel watches and the job webhook server (`src/connectors/job-hooks.ts`) from the `tripwires.*` settings, rebuilds every watch from the stored triggers at start, and gives the router one place for `schedule`, `unschedule`, the Slack hooks and the webhook replay. |
 | `src/hub/kagelets.ts` | Kagelets in the hub: the minute sync of their files into schedules and grants, the cost flags and caps, their memory, the manager's side, the owner's notes to one, and the chains between them. |
+| `src/hub/bots.ts` | Bots in the hub (ADR 0032): the messages between them and their answers, whose turn it is in a room, the heartbeats from their files, each one's prompt and memory folder, and opening its chat when it has news and nobody is watching. |
 | `src/hub/telemetry.ts` | Telemetry in the hub (ADR 0019): the install id, the minute export job, Claude Code's telemetry env for every session, and the crash code written before exit. |
 | `src/hub/owner-commands.ts` | What the owner asks from their terminal or DM: the status line, `kage thread send`, `kage relay`, and `say` (an app on this Mac posts as the owner). |
 | `src/hub/app-settings.ts` | The app's Settings page behind the hub socket: it reads the owner's name, phone, home, Kage's name, notifications, Away state and whether Claude Code is signed in, and saves them in one call. Profile facts apply at once. Config keys are saved and listed as waiting until Kage is quiet. |
@@ -152,6 +153,9 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | `gate.ts` | Who may start a task, the task line Claude reads, quoting the thread, teammates. |
 | `alerts.ts` | Wake on alerts: which monitoring app's top-level post wakes Kage untagged (`alerts.apps`, `alerts.match`), the quiet window for repeats, and the fixed instruction around the alert text. |
 | `agents.ts` | Talking to another agent: the tag on every part of a post that must reach it (only with `tag_agent`), and the loop guard. |
+| `bots.ts` | A bot: its keys, its file, its prompt, a message between two bots as a task, the hop and open caps, and what a silent answer is. |
+| `bot-rooms.ts` | A group chat of bots: who speaks next, the round and turn caps, and the lines a bot has not seen. |
+| `bot-screen.ts` | What `kage bot chat` shows of a transcript: silent wakes stay hidden, a useful one shows its reason. |
 | `leftovers.ts` | What a session left running (#276): a process whose folder is gone, a test run past 10 minutes, a container its restart policy restarted within the hour, and the line that names the command that stops each. `src/cli/doctor/leftovers.ts` reads `ps`, `lsof` and Docker or Podman, and `src/cli/top-leftovers.ts` counts them each minute for the `kage top` banner. Kage only reports, and the owner decides. |
 | `host.ts` | The host snapshot (#728): every metric with its unit and source or the reason it is missing, rates from two samples on one boot (none across a restart, a counter reset, a sleep or a clock jump), the pressure level from OS pressure, paging and CPU (never from used swap alone), and ok, partial or unavailable. `src/runtime/host.ts` reads the machine. |
 | `host-linux.ts` | Reading `/proc/meminfo`, `/proc/pressure/memory`, `/proc/vmstat` and `/proc/diskstats` (whole disks only). |
@@ -280,7 +284,8 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | `owner-claude.ts` | The owner's own Claude Code setup as a lean session needs it (#506): the model and effort in `~/.claude/settings.json` and the user MCP servers in `~/.claude.json`, read when each session opens. |
 | `sdk-inbox.ts` | A session's input on the Agent SDK: the tasks waiting for its process, read as one stream. |
 | `tmux-panes.ts` | The other runner: a Claude Code pane per key. |
-| `herdr-panes.ts` | With `harness.herdrPanes`, wraps the runner so each running session also has a Herdr tab that follows it live. |
+| `herdr-panes.ts` | With `harness.herdrPanes`, wraps the runner so each running session also has a Herdr tab that follows it live. A bot's session has none: `botTab` opens its chat instead. |
+| `bot-files.ts` | The bots folder on disk: one folder per bot (`<name>/bot.md` and `<name>/memory`) and the notes they share (`shared.md`). |
 | `job-needs.ts` | The MCP tools jobs need, on the hub's clock: a session with no prompt reads the SDK's MCP server status with no model turn (every 10 minutes, only while a job names `needs`), each owner session adds its own status at start, and the owner gets one DM per miss and one when it is back. The miss shows in `kage schedule list` as `blocked:`. |
 | `pane-turn.ts` | Who a tmux pane's turn runs for: the sender file the plugin hook reads, and Kage's owner-only tools in that pane. |
 | `kage-tools.ts` | A session's tools (about 28): the state they share about its tasks (where each came from, who sent it, what Kage posted), and the approval card. The instructions every session reads are `src/core/instructions.ts`. |
@@ -288,6 +293,7 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | `src/runtime/tools/slack-reply.ts` | The `reply` tool: its refusals (secrets, other agents, unseen mentions, a private DM link), one table for each connector that answers outside Slack (voice, SMS, WhatsApp, email, a GitHub pull request), and the Slack post with its waiting line and reaction. |
 | `src/runtime/tools/db-read-tools.ts` | `db_read`: a kagelet's read through the install's read command, and a Slack session's read through a named route. The route's command stays in the hub, the owner reads freely, a teammate needs a live `prod-read` line for that route when `trust.mode` is `on`, and each read leaves one `db-reads` row (who, route, a hash of the query, rows) and a counts-only event. |
 | `src/runtime/tools/phone-tools.ts` | `phone`: rings the owner or a name in `connectors.call.people` through the install's call command, only on the owner's own task or a run of a job the owner made, at most once per person per 20 minutes, with one `phone-calls` row per attempt. |
+| `src/runtime/tools/bot-tools.ts` | `message_bot`: a bot sends another bot a message, and the answer comes back to its chat. |
 | `src/runtime/tools/profile-tools.ts` | `owner_profile`: saves or forgets one fact in the owner profile. Only the owner's own task or the dream may call it. |
 | `src/runtime/tools/google-tools.ts` | `gmail_search`, `gmail_read` and `calendar_upcoming`: read-only, owner tasks only, mail returned as quoted data. A kagelet or the dream gets none. |
 | `src/runtime/tools/trust-ask.ts` | A typed ask in the `reply` tool: its kind and reach, and the record's verdict on it (go ahead, no, fold into the open ask, or ask) by `trust.mode`. |

@@ -14,7 +14,7 @@ export function phoneTools(c: ToolContext): KageTool[] {
 }
 
 const ownersOnly = (turn: Task[], p: Phone) =>
-  turn.length > 0 && turn.every(t => !t.agent && (t.fromOwner || (t.job !== undefined && p.ownerJob(t.job))))
+  turn.length > 0 && turn.every(t => !t.agent && ((t.fromOwner && !t.handoff) || (t.job !== undefined && p.ownerJob(t.job))))
 
 function phone(c: ToolContext, p: Phone): KageTool {
   const people = () => [OWNER, ...p.people().map(n => n.toLowerCase())]

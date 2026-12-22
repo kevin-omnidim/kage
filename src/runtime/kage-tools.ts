@@ -44,6 +44,7 @@ import { smsTools, type SmsCampaigns } from './tools/sms-tools.ts'
 import { answersInThread, SEEN_REACTION } from '../core/blocks.ts'
 import type { FollowDesk } from '../core/follow.ts'
 import { clearFor, closedIn, followedPlace, postAsFollowed, type FollowedPlace } from './followed-place.ts'
+import { askedFirst, botTools } from './tools/bot-tools.ts'
 import { followTools } from './tools/follow-tools.ts'
 import type { TrustLine, TrustMode } from '../core/trust.ts'
 
@@ -125,6 +126,7 @@ type SessionOptions = {
   turn?: () => Task[]
   ownerChannel?: () => string | undefined
   kagelet?: string
+  persona?: { name: string; send: (to: string, text: string) => string }
   dreaming?: string
   dreamLessons?: (a: DreamSend) => string
   flagKnowledge?: (f: NewFlag) => void
@@ -188,10 +190,10 @@ export function sessionTools(o: SessionOptions) {
   }
   const ownerRead = (a: Record<string, unknown>) => ownerOnly(a) && !agents.get(`${a.channel}:${a.thread_ts}`)
   const reads = o.kagelet || o.dreaming ? [] : slackReadTools(user, ownerRead)
-  const tools = [...slackTools(c), ...scheduleTools(c), ...kageletTools(c), ...dbReadTools(c), ...phoneTools(c), ...ownerTools(c), ...smsTools(c), ...browserTools(c), ...screenTools(c), ...dreamTools(c), ...reportTools(c), ...issueLinkTools(c), ...profileTools(c), ...googleTools(c), ...followTools(c), ...reads].map(closedIn(t.followed, ownerActs))
+  const tools = [...slackTools(c), ...scheduleTools(c), ...kageletTools(c), ...dbReadTools(c), ...phoneTools(c), ...ownerTools(c), ...smsTools(c), ...browserTools(c), ...screenTools(c), ...dreamTools(c), ...reportTools(c), ...issueLinkTools(c), ...profileTools(c), ...googleTools(c), ...followTools(c), ...botTools(c), ...reads].filter(x => !o.persona || x.name !== 'reply').map(closedIn(t.followed, ownerActs)).map(askedFirst(c))
   return {
     tools,
-    instructions: instructions(Title, o.memory, !!o.browser, o.kagelet ? { kagelet: o.kagelet } : o.dreaming ? { dreaming: o.dreaming } : undefined),
+    instructions: instructions(Title, o.memory, !!o.browser, o.kagelet ? { kagelet: o.kagelet } : o.dreaming ? { dreaming: o.dreaming } : o.persona ? { bot: o.persona.name } : undefined),
     profile: o.profile && (() => ownerProfileLines(o.profile!.block())),
     onTask: (m: Task) => onTask(t, m),
     askOwner: (p: { id: string; tool: string; description: string; preview: string; thread?: { channel: string; thread_ts: string } }) => askOwner(t, p),

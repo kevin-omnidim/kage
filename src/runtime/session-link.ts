@@ -58,6 +58,7 @@ type Options = Replies & {
   relay?: (action: string, key?: string) => { ok: true; keys: string[] } | { refused: string }
   trust?: (action: string, id: string) => { ok: true; text: string } | { refused: string }
   reload?: () => Reloaded
+  bots?: (m: object) => object
   paused?: () => { until: number; held: number } | undefined
   limitCounts?: () => LimitCounts
   quiesce?: () => { key: string; why: string }[]
@@ -207,6 +208,7 @@ const COMMANDS: Record<string, Command> = {
   }),
   tell,
   discuss: tell,
+  bot: owner(({ o }, c, m) => answer(c, 'bot', o.bots ? o.bots(fieldsOf(m)) : { refused: 'this hub has no bots' })),
   start: owner(({ o }, c, m) => {
     if (typeof m.text !== 'string') return
     answer(c, 'start', !m.text.trim() ? { refused: 'empty message' } : o.start?.(m.text) ?? { refused: 'this hub cannot start chats' })

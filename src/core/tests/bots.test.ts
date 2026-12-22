@@ -1,0 +1,62 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { botFile, botKey, botOf, botPlace, isSilent, mailTask, MAX_HOPS, parseBot, roomKey, sendRefusal, type Mail } from '../bots.ts'
+import { sessionKey } from '../conversations.ts'
+import { askedByOwner, senderOf } from '../gate.ts'
+import { rotateDue } from '../thread-rotate.ts'
+import { botScreen } from '../bot-screen.ts'
+import { chatEntries } from '../chat.ts'
+
+const mail = (over: Partial<Mail> = {}): Mail => ({ id: 'm1', kind: 'ask', from: 'scout', fromKey: botKey('scout'), to: 'forge', toKey: botKey('forge'), text: 'yes, deploy it', hops: 1, chain: 'c1', ...over })
+
+test('a bot key and the key its conversation gives are the same, in its chat and in a room', () => {
+  for (const key of [botKey('forge'), roomKey('forge', 'launch')]) {
+    const { conversation, lane } = botPlace(key)!
+    assert.equal(sessionKey(conversation, { lane }), key)
+  }
+  assert.deepEqual(botOf(roomKey('forge', 'launch')), { bot: 'forge', room: 'launch' })
+  assert.equal(botOf('mac:0b1c2d'), undefined)
+})
+
+test('a bot file round-trips, and a bad heartbeat is named', () => {
+  const b = parseBot('scout', botFile('Watches vendors'))
+  assert.ok(!('error' in b) && b.about === 'Watches vendors' && b.heartbeat && b.persona === 'Watches vendors')
+  assert.match((parseBot('scout', '---\nheartbeat: hourly\n---\nx') as { error: string }).error, /cron line/)
+  assert.ok('error' in parseBot('shared', botFile('x')))
+})
+
+test("a message from a bot keeps the owner's tools but is never the owner's yes", () => {
+  const t = mailTask(mail())
+  assert.equal(senderOf(t), 'owner')
+  assert.equal(askedByOwner(t), false)
+})
+
+test('a bot chat never rotates into a new session, a Slack thread still does', () => {
+  assert.equal(rotateDue(botKey('forge'), 900_000, 200_000), false)
+  assert.equal(rotateDue('CTEST1:1.1', 900_000, 200_000), true)
+})
+
+test('a send is refused to itself, to an unknown bot, past the hop cap and past the open cap', () => {
+  const ok = { to: 'forge', from: 'scout', text: 'hi', peers: ['forge'], hops: 0, open: 0 }
+  assert.equal(sendRefusal(ok), undefined)
+  assert.match(sendRefusal({ ...ok, to: 'nobody' })!, /Bots: forge/)
+  for (const bad of [{ to: 'scout' }, { hops: MAX_HOPS }, { open: 8 }, { text: ' ' }]) assert.match(sendRefusal({ ...ok, ...bad })!, /^refused/)
+})
+
+test('the screen hides a silent wake whole, shows a useful one with its reason, and skips what was typed here', () => {
+  assert.equal(isSilent('Nothing new.\n[SILENT]'), true)
+  assert.equal(isSilent('It said [SILENT] once'), false)
+  const line = (type: string, content: unknown) => JSON.stringify({ type, timestamp: '2026-12-22T05:00:00Z', message: { content } })
+  const task = (body: string) => line('user', `<channel source="kage" channel="mac" place="Bot forge">\n${body}\n</channel>`)
+  const says = (text: string) => line('assistant', [{ type: 'text', text }])
+  const run = 'Scheduled run of job beat-forge (0 10 * * *), set up earlier in this thread. Nobody wrote a new message.\nHeartbeat.'
+  const s = botScreen()
+  s.typed('hello')
+  assert.deepEqual(s.show(chatEntries([task('From the owner, typed in the terminal: hello'), says('hi'), task(run), says('[SILENT]')], x => x)), [{ by: 'bot', text: 'hi' }])
+  assert.deepEqual(s.settle(), [])
+  const step = line('assistant', [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } }])
+  assert.deepEqual(s.show(chatEntries([task(run), says('Let me look.'), step, says('[SILENT]')], x => x)), [])
+  assert.deepEqual(s.settle(), [])
+  assert.deepEqual(s.show(chatEntries([task(mailTask(mail({ kind: 'answer', from: 'scout', text: 'done' })).content), says('Scout is done')], x => x)), [])
+  assert.deepEqual(s.settle(), [{ by: 'wake', text: 'scout answers: > done' }, { by: 'bot', text: 'Scout is done' }])
+})

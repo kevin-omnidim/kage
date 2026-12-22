@@ -1,0 +1,173 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { hubBots } from '../bots.ts'
+import { addBot } from '../../runtime/bot-files.ts'
+import { openStore } from '../../runtime/store.ts'
+import { botKey, HEARTBEAT, roomKey } from '../../core/bots.ts'
+import { sessionKey } from '../../core/conversations.ts'
+import type { Task } from '../../core/task.ts'
+
+function hub() {
+  const dir = mkdtempSync(join(tmpdir(), 'bots-')), store = openStore(join(dir, 'k.db'))
+  addBot(dir, 'scout', 'Finds things')
+  addBot(dir, 'forge', 'Writes code')
+  const sent: { key: string; task: Task }[] = [], shown: string[] = [], said: string[] = []
+  const now = { paused: false, card: false, busy: new Set<string>() }
+  const make = () => hubBots({
+    dir, project: '/p', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
+    deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
+    say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } }, show: bot => shown.push(bot),
+  })
+  const b = make()
+  const finish = (bots: ReturnType<typeof hubBots>, text: string) => { const { key, task } = sent.at(-1)!; now.busy.delete(key); bots.answered(key, [task], text); bots.settle([task]) }
+  return { dir, store, sent, shown, said, now, make, b, finish: (text: string, bots = b) => finish(bots, text) }
+}
+
+test('a message goes out when the other bot is free, and its final text comes back as an answer that ends the exchange', () => {
+  const h = hub()
+  h.now.busy.add(botKey('forge'))
+  assert.match(h.b.toolFor(botKey('scout'), () => [])!.send('forge', 'fix it'), /^Sent to forge/)
+  h.b.pump(1)
+  assert.equal(h.sent.length, 0)
+  h.now.busy.clear()
+  h.b.pump(2)
+  assert.equal(h.sent[0]!.key, botKey('forge'))
+  assert.match(h.sent[0]!.task.content, /^Message from the bot scout\. The owner did not write this\.\n> fix it/)
+  h.finish('fixed')
+  assert.deepEqual(h.shown, [])
+  h.b.pump(3)
+  assert.equal(h.sent[1]!.key, botKey('scout'))
+  assert.match(h.sent[1]!.task.content, /> fixed/)
+  h.finish('Forge fixed it')
+  assert.deepEqual(h.shown, ['scout'])
+  h.b.pump(4)
+  assert.equal(h.sent.length, 2)
+})
+
+test('hops count through answers, so a chain of messages ends', () => {
+  const h = hub(), hops = (n: number) => () => [{ handoff: { chain: 'c', message: 'x', hops: n } } as Task]
+  assert.match(h.b.toolFor(botKey('scout'), hops(3))!.send('forge', 'x'), /^Sent/)
+  assert.match(h.b.toolFor(botKey('scout'), hops(4))!.send('forge', 'x'), /^refused/)
+})
+
+test('a turn cut short tells the sender and never runs twice, also across a hub restart', () => {
+  const h = hub()
+  h.b.toolFor(botKey('scout'), () => [])!.send('forge', 'x')
+  h.b.pump(1)
+  h.now.busy.clear()
+  const again = h.make()
+  again.pump(2)
+  assert.equal(h.sent.length, 2)
+  assert.equal(h.sent[1]!.key, botKey('scout'))
+  assert.match(h.sent[1]!.task.content, /gave no answer: Kage restarted/)
+})
+
+test('a usage limit sends the message again later, and an open card keeps it waiting', () => {
+  const h = hub()
+  h.b.toolFor(botKey('scout'), () => [])!.send('forge', 'x')
+  h.b.pump(1)
+  h.now.paused = true
+  h.b.settle([h.sent[0]!.task], true)
+  h.now.busy.clear()
+  h.b.pump(2)
+  assert.equal(h.sent.length, 1)
+  h.now.paused = false
+  h.b.pump(3)
+  assert.equal(h.sent[1]!.key, botKey('forge'))
+  h.now.card = true
+  h.finish('')
+  h.b.pump(4)
+  assert.equal(h.sent.length, 2)
+  h.now.card = false
+  h.finish('done after the yes')
+  h.b.pump(5)
+  assert.match(h.sent[2]!.task.content, /done after the yes/)
+})
+
+test('a turn cut while another thread holds the limit pause is not sent again', () => {
+  const h = hub()
+  h.b.toolFor(botKey('scout'), () => [])!.send('forge', 'x')
+  h.b.pump(1)
+  h.now.paused = true
+  h.now.busy.clear()
+  h.b.settle([h.sent[0]!.task])
+  h.now.paused = false
+  h.b.pump(2)
+  assert.deepEqual(h.sent.map(s => s.key), [botKey('forge'), botKey('scout')])
+})
+
+test('mail that waits on a card survives a restart, and an answer whose turn was cut comes again with a warning', () => {
+  const h = hub()
+  h.b.toolFor(botKey('scout'), () => [])!.send('forge', 'x')
+  h.b.pump(1)
+  h.now.card = true
+  const again = h.make()
+  h.finish('done after the yes', again)
+  h.now.card = false
+  again.pump(2)
+  assert.match(h.sent[1]!.task.content, /done after the yes/)
+  assert.doesNotMatch(h.sent[1]!.task.content, /was cut/)
+  h.now.busy.clear()
+  h.make().pump(3)
+  assert.equal(h.sent[2]!.key, botKey('scout'))
+  assert.match(h.sent[2]!.task.content, /that turn was cut/)
+})
+
+test('a room line said during a pause is kept, and a background wake keeps the hop count', () => {
+  const h = hub()
+  h.b.command({ action: 'room', name: 'launch', members: ['scout', 'forge'] })
+  h.now.paused = true
+  h.b.command({ action: 'say-room', name: 'launch', text: 'plan?' })
+  assert.equal((h.make().command({ action: 'read', name: 'launch' }) as { lines: unknown[] }).lines.length, 1)
+  h.b.answered(botKey('scout'), [{ handoff: { chain: 'c', message: 'x', hops: 4 } } as Task], 'ok')
+  assert.match(h.b.toolFor(botKey('scout'), () => [])!.send('forge', 'x'), /^refused/)
+})
+
+test('a room gives each bot its own seat, and the owner reads the lines', () => {
+  const h = hub()
+  assert.match((h.b.command({ action: 'room', name: 'launch', members: ['scout', 'nobody'] }) as { refused: string }).refused, /no bot named nobody/)
+  h.b.command({ action: 'room', name: 'launch', members: ['scout', 'forge'] })
+  assert.deepEqual(h.b.command({ action: 'say-room', name: 'launch', text: 'plan?' }), { ok: true })
+  assert.equal(h.sent[0]!.key, roomKey('scout', 'launch'))
+  h.finish('step one')
+  h.b.pump(2)
+  assert.equal(h.sent[1]!.key, roomKey('forge', 'launch'))
+  assert.match(h.sent[1]!.task.content, /\[scout\]\n> step one/)
+  h.finish('(pass)')
+  h.b.pump(3)
+  assert.equal(h.sent.length, 2)
+  assert.deepEqual((h.b.command({ action: 'read', name: 'launch' }) as { lines: { who: string }[] }).lines.map(l => l.who), ['owner', 'scout'])
+})
+
+test('a heartbeat follows the bot file, and goes when the bot does', () => {
+  const h = hub(), beat = () => h.store.schedules().find(s => s.id === 'beat-forge'), file = `${h.dir}/bots/forge/bot.md`
+  h.b.sync(1000)
+  assert.deepEqual([beat()!.key, beat()!.prompt, beat()!.fromOwner, beat()!.appReply], [botKey('forge'), HEARTBEAT, true, true])
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/heartbeat: .*/, 'heartbeat: 5 9 * * *'))
+  h.b.sync(2000)
+  assert.equal(beat()!.cron, '5 9 * * *')
+  rmSync(`${h.dir}/bots/forge`, { recursive: true })
+  h.b.sync(3000)
+  assert.equal(beat(), undefined)
+})
+
+test('a heartbeat with news opens the chat, a silent one or a watched one does not', () => {
+  const h = hub(), key = botKey('forge'), run = [{ scheduled: true, meta: { thread_ts: 'bot-forge' } } as Task]
+  h.b.answered(key, run, '[SILENT]')
+  h.b.answered(key, run, 'The build broke')
+  h.b.watched(() => 'page')(key)
+  h.b.answered(key, run, 'And again')
+  assert.deepEqual(h.shown, ['forge'])
+})
+
+test('the prompt names the bot, its peers, the shared notes and where its history is', () => {
+  const h = hub()
+  writeFileSync(`${h.dir}/bots/shared.md`, 'Launch is Friday')
+  const p = h.b.promptOf(botKey('forge'), 'sess')!
+  for (const part of ['You are forge', '- scout: Finds things', 'Launch is Friday', '/p/sess.jsonl']) assert.ok(p.includes(part), part)
+  assert.equal(h.b.promptOf('dm', 'sess'), undefined)
+  assert.equal(h.b.memoryOf(botKey('forge')), `${h.dir}/bots/forge/memory`)
+})

@@ -19,7 +19,7 @@ type Options = {
   tellOwner: (text: string) => void
   event?: (detail: string) => void
   defers?: (key: string) => boolean
-  settle?: (tasks: Task[], done: boolean) => void
+  settle?: (tasks: Task[], done: boolean, limited?: true) => void
   time?: (at: number, now: number) => string
 }
 type Pause = {
@@ -104,7 +104,7 @@ function limited(p: Pause, key: string, tasks: Task[], limit: Limit, now: number
   o.log(`${limit.kind === 'overloaded' ? 'overload' : 'usage limit'} hit in ${key}: paused until ${new Date(p.until).toISOString()}, ${tasks.length} task${tasks.length === 1 ? '' : 's'} held`)
   const all = [...tasks, ...o.end(key) ?? []]
   o.event?.(`${limit.kind}${limit.window ? ` window=${limit.window}` : ''} wait_s=${Math.round((resets - now) / 1000)} held=${all.length}`)
-  o.settle?.(all, false)
+  o.settle?.(all, false, true)
   for (const t of all) if (!keep(p, key, t, limit, now) && !t.handoff) o.log('cannot hold a task with no inbox message', logKey(key), t.meta.place)
 }
 

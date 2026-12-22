@@ -1,0 +1,168 @@
+import { randomUUID } from 'node:crypto'
+import { newRoom, ownerSays, giveTurn, spoke, type Room } from '../core/bot-rooms.ts'
+import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, sendRefusal, type Mail } from '../core/bots.ts'
+import type { Conversation, Lane } from '../core/conversations.ts'
+import type { Delivery } from '../core/sessions.ts'
+import type { Task } from '../core/task.ts'
+import { botsDir, readBots, readShared, sharedFile } from '../runtime/bot-files.ts'
+import { log } from '../runtime/log.ts'
+import type { Store } from '../runtime/store.ts'
+
+type State = { mail: Mail[]; rooms: Record<string, Room> }
+type Options = {
+  dir: string; project: string
+  store: Pick<Store, 'load' | 'save' | 'schedules' | 'addSchedule' | 'removeSchedule' | 'seen' | 'trust' | 'setTrust'>
+  ready: (key: string) => 'ready' | 'busy' | 'blocked'
+  paused: () => boolean
+  cardOpen: (key: string) => boolean
+  deliver: (c: Conversation, task: Task, place: string, lane: Lane) => Delivery
+  say: (key: string, text: string) => { ok: true } | { refused: string }
+  show: (bot: string) => void
+}
+type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; last: Map<string, { chain: string; hops: number }> }
+type Asked = { action?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown }
+
+const WATCHED = 15_000
+const TRIES = 3
+const beatId = (bot: string) => `beat-${bot}`
+const save = (b: Bots) => b.o.store.save('bots', b.state)
+
+function answer(b: Bots, m: Mail, text: string, now: number) {
+  b.state.mail = b.state.mail.filter(x => x.id !== m.id)
+  if (m.kind === 'room') { const r = b.state.rooms[m.from]; if (r) spoke(r, m.to, text, now) }
+  if (m.kind === 'ask') b.state.mail.push({ id: randomUUID(), kind: 'answer', from: m.to, fromKey: m.toKey, to: m.from, toKey: m.fromKey, text, hops: m.hops, chain: m.chain })
+}
+
+function fail(b: Bots, m: Mail, why: string, now: number) {
+  if (m.kind !== 'answer') return answer(b, m, failed(m, why), now)
+  delete m.sent
+  m.tries = (m.tries ?? 0) + 1
+  if (m.tries < TRIES) return
+  b.state.mail = b.state.mail.filter(x => x !== m)
+  log(`an answer from ${m.from} never reached ${m.to}: ${why}`)
+}
+
+const failed = (m: Mail, why: string) => m.kind === 'room' ? '' : `(${m.to} gave no answer: ${why}. It may have done part of the work, and it does not run again by itself.)`
+
+function askRooms(b: Bots) {
+  for (const [name, r] of Object.entries(b.state.rooms)) {
+    const turn = giveTurn(r)
+    if (turn) b.state.mail.push({ id: randomUUID(), kind: 'room', from: name, fromKey: '', to: turn.bot, toKey: roomKey(turn.bot, name), text: roomLines(turn.lines), hops: 1, chain: `room-${name}` })
+  }
+}
+
+function pump(b: Bots, now: number) {
+  if (b.o.paused()) return
+  for (const m of b.state.mail.filter(x => x.sent && b.o.ready(x.toKey) === 'ready' && !b.o.cardOpen(x.toKey))) fail(b, m, 'its turn was lost', now)
+  askRooms(b)
+  const names = new Set(readBots(b.o.dir).bots.map(x => x.name)), used = new Set<string>()
+  for (const m of [...b.state.mail]) {
+    if (m.sent || used.has(m.toKey)) continue
+    used.add(m.toKey)
+    if (!names.has(m.to)) { if (m.kind === 'answer') b.state.mail = b.state.mail.filter(x => x !== m); else answer(b, m, failed(m, 'that bot is gone'), now); continue }
+    if (b.o.ready(m.toKey) !== 'ready') continue
+    const { conversation, lane, place } = botPlace(m.toKey)!
+    m.sent = true
+    save(b)
+    if (b.o.deliver(conversation, mailTask(m), place, lane) === 'failed') fail(b, m, 'its session did not start', now)
+  }
+  save(b)
+}
+
+function sync(b: Bots, now: number) {
+  const { store, dir } = b.o, { bots, errors } = readBots(dir)
+  for (const e of errors) if (!b.told.has(e)) { b.told.add(e); log('bot file skipped:', e) }
+  const jobs = store.schedules().filter(s => s.id.startsWith('beat-') && botOf(s.key)), paused = (store.load('paused-jobs') ?? {}) as object
+  for (const s of jobs) if (!bots.some(x => x.heartbeat && beatId(x.name) === s.id)) store.removeSchedule(s.id)
+  for (const x of bots) {
+    const key = botKey(x.name), id = beatId(x.name), at = botPlace(key)!, was = jobs.find(s => s.id === id)
+    if (store.trust(key) === undefined) { store.seen(key, at.conversation, at.place, now); store.setTrust(key, true) }
+    if (!x.heartbeat || Object.hasOwn(paused, id) || (was?.cron === x.heartbeat && was.prompt === HEARTBEAT)) continue
+    if (was) store.removeSchedule(id)
+    store.addSchedule({ id, key, cron: x.heartbeat, prompt: HEARTBEAT, recurring: true, fromOwner: store.trust(key) === true, created: now, lastFired: now, appReply: true })
+  }
+}
+
+function send(b: Bots, fromKey: string, turn: Task[], to: string, text: string): string {
+  const from = botOf(fromKey)!.bot
+  const last = turn.length ? undefined : b.last.get(fromKey), origins = last ? [last] : turn.flatMap(t => t.handoff ? [t.handoff] : [])
+  const hops = Math.max(0, ...origins.map(h => h.hops)), chain = origins[0]?.chain ?? randomUUID()
+  const peers = readBots(b.o.dir).bots.map(x => x.name).filter(n => n !== from)
+  const no = sendRefusal({ to, from, text, peers, hops, open: b.state.mail.filter(m => m.kind === 'ask' && m.fromKey === fromKey).length })
+  if (no) return no
+  b.state.mail.push({ id: randomUUID(), kind: 'ask', from, fromKey, to, toKey: botKey(to), text, hops: hops + 1, chain })
+  save(b)
+  return `Sent to ${to}. Its answer comes here as a message: do not wait or ask again.`
+}
+
+function openRoom(b: Bots, name: string, members: string[]): object {
+  const known = readBots(b.o.dir).bots.map(x => x.name), picked = [...new Set(members)], missing = picked.filter(m => !known.includes(m))
+  if (!BOT_NAME.test(name)) return { refused: 'a room name is a short lowercase word' }
+  if (missing.length) return { refused: `no bot named ${missing.join(', ')}. Bots: ${known.join(', ') || 'none'}` }
+  if (picked.length < 2 || picked.length > 6) return { refused: 'a room takes 2 to 6 bots' }
+  const old = b.state.rooms[name]
+  if (old?.speaking) return { refused: 'a bot is speaking there: try again when it is done' }
+  b.state.rooms[name] = old ? { ...old, members: picked, queue: [], round: 0 } : newRoom(picked)
+  save(b)
+  return { ok: true, members: picked }
+}
+
+function command(b: Bots, m: Asked): object {
+  const name = typeof m.name === 'string' ? m.name : '', text = typeof m.text === 'string' ? m.text.trim() : ''
+  const now = Date.now(), room = Object.hasOwn(b.state.rooms, name) ? b.state.rooms[name] : undefined
+  if (m.action === 'list') return { ...readBots(b.o.dir), rooms: Object.entries(b.state.rooms).map(([n, r]) => ({ name: n, members: r.members })) }
+  if (m.action === 'room') return openRoom(b, name, Array.isArray(m.members) ? m.members.filter(x => typeof x === 'string') : [])
+  if (m.action === 'read') return room ? { lines: room.log.filter(l => l.n > (typeof m.after === 'number' ? m.after : 0)), members: room.members, ...room.speaking && { speaking: room.speaking } } : { refused: `no room named "${name}"` }
+  if (!text) return { refused: 'empty message' }
+  if (m.action === 'say-room') {
+    if (!room) return { refused: `no room named "${name}"` }
+    ownerSays(room, text, now)
+    save(b)
+    pump(b, now)
+    return { ok: true }
+  }
+  if (m.action !== 'say') return { refused: 'use list, say, room, say-room or read' }
+  if (!readBots(b.o.dir).bots.some(x => x.name === name)) return { refused: `no bot named "${name}"` }
+  sync(b, now)
+  return b.o.say(botKey(name), text)
+}
+
+export function hubBots(o: Options) {
+  const b: Bots = { o, state: { mail: [], rooms: {}, ...o.store.load('bots') as Partial<State> }, watched: new Map(), told: new Set(), last: new Map() }
+  const cut = Date.now()
+  for (const m of b.state.mail.filter(x => x.sent && !o.cardOpen(x.toKey))) fail(b, m, 'Kage restarted during its turn', cut)
+  return {
+    pump: (now: number) => pump(b, now),
+    sync: (now: number) => sync(b, now),
+    jobs: [{ name: 'bots', every: 60_000, run: (now: number) => sync(b, now) }, { name: 'bot messages', every: 10_000, run: (now: number) => pump(b, now) }],
+    command: (m: object) => command(b, m),
+    watched: <A, R>(read: (key: string, at?: A) => R) => (key: string, at?: A): R => { b.watched.set(key, Date.now()); return read(key, at) },
+    memoryOf: (key: string) => { const at = botOf(key); return at && `${botsDir(o.dir)}/${at.bot}/memory` },
+    promptOf(key: string, session: string): string | undefined {
+      const at = botOf(key), { bots } = readBots(o.dir), bot = bots.find(x => x.name === at?.bot)
+      return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), folder: `${botsDir(o.dir)}/${bot.name}`, sharedFile: sharedFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })
+    },
+    toolFor: (key: string, turn: () => Task[]) => { const at = botOf(key); return at && { name: at.bot, send: (to: string, text: string) => send(b, key, turn(), to, text) } },
+    answered(key: string, tasks: Task[], text: string) {
+      const at = botOf(key), now = Date.now()
+      if (!at) return
+      const handed = tasks.find(t => t.handoff)?.handoff
+      if (handed) b.last.set(key, handed); else if (tasks.length) b.last.delete(key)
+      const mail = b.state.mail.filter(m => tasks.some(t => t.handoff?.message === m.id))
+      if (text.trim()) for (const m of mail) answer(b, m, text, now)
+      save(b)
+      const unasked = tasks.every(t => t.scheduled || t.handoff) && !mail.some(m => m.kind === 'ask')
+      if (unasked && !at.room && text.trim() && !isSilent(text) && now - (b.watched.get(key) ?? 0) > WATCHED) o.show(at.bot)
+    },
+    settle(tasks: Task[], limited?: true) {
+      for (const t of tasks) {
+        const m = t.handoff && b.state.mail.find(x => x.id === t.handoff!.message)
+        if (!m || o.cardOpen(m.toKey)) continue
+        if (limited) delete m.sent
+        else fail(b, m, 'its turn ended early', Date.now())
+      }
+      save(b)
+      if (tasks.some(t => t.meta.thread_ts.startsWith('bot-'))) setTimeout(() => pump(b, Date.now()), 500).unref()
+    },
+  }
+}

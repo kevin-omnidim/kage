@@ -31,7 +31,7 @@ const tick = (ms = 5) => new Promise(r => setTimeout(r, ms))
 const ID = '11111111-1111-4111-8111-111111111111'
 const signal = () => new AbortController().signal
 
-function setup(o: { profile?: true; saved?: Record<string, string>; transcript?: boolean; silent?: boolean; dmFails?: boolean; grants?: Record<string, string[]>; allows?: Record<string, string[]>; review?: boolean | { release: boolean; said?: 'run' | 'hold' }; holdDays?: number; onReview?: () => void; manager?: boolean; budgets?: Record<string, number>; models?: Record<string, string>; trusted?: string[]; deferred?: boolean; browser?: boolean; restartMs?: number; sandbox?: boolean | 'teammates'; onResult?: (key: string, total: number, resumed: boolean, tokens?: Tokens) => void; lean?: { model?: string; effort?: string; mcp: Record<string, unknown>; permissions?: Record<string, unknown> }; onMcp?: (q: unknown) => void; onRun?: (e: RunnerEvent) => void; startFails?: string; trustedPeople?: { ids: string[] }; ownerMemory?: string; commandOutput?: number; compactTokens?: number } = {}) {
+function setup(o: { profile?: true; saved?: Record<string, string>; transcript?: boolean; silent?: boolean; dmFails?: boolean; grants?: Record<string, string[]>; allows?: Record<string, string[]>; review?: boolean | { release: boolean; said?: 'run' | 'hold' }; holdDays?: number; onReview?: () => void; manager?: boolean; budgets?: Record<string, number>; models?: Record<string, string>; trusted?: string[]; deferred?: boolean; browser?: boolean; restartMs?: number; sandbox?: boolean | 'teammates'; onResult?: (key: string, total: number, resumed: boolean, tokens?: Tokens) => void; lean?: { model?: string; effort?: string; mcp: Record<string, unknown>; permissions?: Record<string, unknown> }; onMcp?: (q: unknown) => void; onRun?: (e: RunnerEvent) => void; startFails?: string; trustedPeople?: { ids: string[] }; ownerMemory?: string; commandOutput?: number; compactTokens?: number; bot?: { key: string; prompt: (id: string) => string; memory: string; answer: (key: string, tasks: Task[], text: string) => void } } = {}) {
   const sdk = fakeSdk(o)
   const answers: string[] = []
   const dropped: string[] = []
@@ -59,6 +59,7 @@ function setup(o: { profile?: true; saved?: Record<string, string>; transcript?:
   const call = (name: string, args: object) => (servers.at(-1)!.tools!.find(x => x.name === name)!.handler as any)(args, {})
   let d!: Dispatcher<ToSession>
   const s = sdkSessions({
+    ...o.bot && { promptOf: (k: string, id: string) => k === o.bot!.key ? o.bot!.prompt(id) : undefined, memoryOf: (k: string) => k === o.bot!.key ? o.bot!.memory : undefined, onAnswer: o.bot.answer },
     sdk: { query: sdk.query as any, createSdkMcpServer: (c => { servers.push(c); return createSdkMcpServer(c) }) as typeof createSdkMcpServer, tool },
     hub: () => d,
     tools: (_key, send, approve, turn) => sessionTools({ ...o.profile && { profile: { block: () => 'PROFILE-BLOCK', set: () => {}, forget: () => {} } }, title: 'Kage', owner: () => 'UOWNER', bot: slack as never, user: slack as never, botDm: () => 'DBOT', dir, ledgers: openLedgers(dir), send, memory: { own: '/own', owner: '/owner' }, approve, turn, ...o.browser && { browser: { call: async () => [], block: [] } },
@@ -880,6 +881,20 @@ describe('Kage sessions on the Agent SDK', () => {
       assert.equal(o.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS, '1')
       assert.equal(o.cwd, '/home')
     } finally { delete process.env.KAGE_THREAD }
+  })
+  test('a bot session gets its own prompt and memory, and its final text is handed on with its task', async () => {
+    const key = 'mac:bot-forge', answers: unknown[] = []
+    const t = setup({ bot: { key, prompt: id => `You are forge, ${id}`, memory: '/bots/forge/memory', answer: (k, tasks, text) => answers.push([k, tasks.length, text]) } })
+    t.d.task(key, t.task({ content: 'hi' }), 0)
+    await tick()
+    const { options, emit } = t.sdk.runs[0]!
+    assert.deepEqual(options.systemPrompt, { type: 'preset', preset: 'claude_code', append: `You are forge, ${ID.slice(0, -1)}0`, snapshot: false })
+    assert.equal(options.settings.autoMemoryDirectory, '/bots/forge/memory')
+    emit({ type: 'result', subtype: 'success', total_cost_usd: 0, result: 'done' })
+    await tick()
+    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 })
+    await tick()
+    assert.deepEqual(answers, [[key, 1, 'done']])
   })
   test('a turn that ends on the usage limit reports its tasks and the reset time, and posts nothing', async () => {
     const t = setup()

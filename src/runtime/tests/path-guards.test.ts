@@ -413,6 +413,9 @@ describe("a session's shell cannot run a kage command that acts as the owner", (
     no('node ~/kage/src/cli/tell.ts dm hi')
     no('sh -c "kage relay allow C1:5.5"')
     no('node ~/kage/src/cli/trust.ts revoke T1')
+    no('echo yes | env -u KAGE_CLAUDE node /x/src/cli/bot-chat.ts scout')
+    no('node /x/src/cli/bot.ts room launch a b')
+    no('kage bot chat scout')
   })
   test('the read commands and words that only mention them still run', () => {
     for (const c of ['kage status', 'kage list', 'kage person list', 'kage kagelet list', 'kage kagelet logs triage', 'kage thread follow', 'kage waiting list', 'kage schedule list', 'kage schedule view ab12', 'kage schedules', 'kage logs 200', 'kage stats 7', 'kage cost', 'kage doctor', 'kage help tell', 'kage trust list', 'node ~/kage/src/cli/trust.ts list', 'git commit -m "kage tell is owner only"', 'grep -rn "kage stop" docs']) yes(c)

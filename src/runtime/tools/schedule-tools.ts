@@ -88,7 +88,7 @@ async function runSchedule(c: ToolContext, jobs: Jobs, args: Record<string, unkn
   if (appReply && turn.some(t => t.meta.channel !== 'mac')) return { isError: true, text: 'This turn mixes the app and Slack. Ask again in the intended chat.' }
   if (!turn.length && c.taskChannels.has('mac')) return { isError: true, text: 'I cannot verify which chat should receive this check. Schedule it from a fresh app turn.' }
   if (appReply && (a.probe || a.on_channel || a.hook || a.shadow_of || a.replaces || a.cron === REPLY)) return { isError: true, text: 'Use a timed check in this chat. Event notices and probe failures go to Slack.' }
-  const byOwner = turn.length > 0 && turn.every(t => t.fromOwner && !t.agent) && !c.jobRun()
+  const byOwner = turn.length > 0 && turn.every(t => t.fromOwner && !t.agent && !t.handoff) && !c.jobRun()
   if (a.wait_for && (!appReply || !byOwner || a.recurring || a.until || a.objective || a.measure || a.target)) return { isError: true, text: 'Use wait_for in the owner app chat with a one-time deadline and no measure.' }
   const goal = goalOf(a)
   if (typeof goal === 'string') return { isError: true, text: goal }

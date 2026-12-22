@@ -109,7 +109,7 @@ function logProdWriteTool(c: ToolContext): KageTool {
       const p = args as { channel: string; thread_ts: string; what: string; command: string; result: string }
       const key = `${p.channel}:${p.thread_ts}`
       const job = c.job()
-      c.append('prod-actions', [c.ownerNow(key) ? 'owner' : 'teammate', c.links.get(key) ?? key, p.what, p.command, p.result, ...job ? [job] : []])
+      c.append('prod-actions', [c.o.persona && !c.ownerAsks().length ? 'bot' : c.ownerNow(key) ? 'owner' : 'teammate', c.links.get(key) ?? key, p.what, p.command, p.result, ...job ? [job] : []])
       return { text: 'logged to the prod-actions ledger' }
     },
   }

@@ -123,6 +123,7 @@ function onResult(h: Hub, live: Live, t: Turn, m: Extract<SDKMessage, { type: 'r
     if (leftover) s.sender = live.full || !s.sender ? leftover : lowest([s.sender, leftover])
     const check = done.length === 1 ? done[0] : undefined
     if (check?.checkAt && check.job && check.meta.channel === 'mac' && !m.is_error && m.subtype === 'success' && m.result?.trim()) o.onCheckAnswer?.(key, check.job, check.checkAt)
+    if (!m.is_error && m.subtype === 'success') o.onAnswer?.(key, done, m.result ?? '')
     if (done.length) o.onTurn?.(key, done, undefined, true)
   }
   if (!live.sawState) { s.state = 'idle'; sendAgain(live) }

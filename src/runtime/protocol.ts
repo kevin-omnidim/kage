@@ -13,6 +13,7 @@ export type FromSession =
   | { type: 'quiesce' }
   | { type: 'update'; stable?: boolean }
   | { type: 'reload' }
+  | { type: 'bot'; action: 'list' | 'say' | 'room' | 'say-room' | 'read'; name?: string; text?: string; members?: string[]; after?: number }
   | { type: 'callcode' }
   | { type: 'stop'; key: string }
   | { type: 'kagelet'; action: PanelAction; name: string }

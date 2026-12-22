@@ -65,6 +65,8 @@ export type SdkOptions = {
   onTool?: (key: string, tool: string, refused?: string) => void
   budgetOf?: (key: string) => number | undefined
   modelOf?: (key: string) => string | undefined
+  promptOf?: (key: string, session: string) => string | undefined; memoryOf?: (key: string) => string | undefined
+  onAnswer?: (key: string, tasks: Task[], text: string) => void
   ssm?: { sock: string; shim: string; issue: (key: string, ownerSession: boolean) => string | undefined; drop: (key: string) => void }
   steps?: { started: (key: string, id: string, command: string, who: string | undefined, background?: boolean) => void; ended: (key: string, id?: string) => void }
   deferred?: ReturnType<typeof deferredApprovals>
@@ -109,7 +111,7 @@ function queryOptions(h: Hub, key: string, s: Session, full: boolean, resumed: b
   const compactAt = String(o.compactTokens?.() ?? 200_000)
   const compactWindow = compactAt !== '0' && !env.CLAUDE_CODE_AUTO_COMPACT_WINDOW && { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }
   const budget = o.budgetOf?.(key)
-  const grant = o.grantOf?.(key)
+  const grant = o.grantOf?.(key), append = o.promptOf?.(key, s.id), memory = o.memoryOf?.(key)
   const owners = !full && !s.connectors ? o.lean?.() : undefined
   const walled = protectConfig(o.envFile, o.codeDir, undefined, shellGrant(grant) ? 'kagelet' : o.sandbox?.(s.ownerThread) === true, o.privateDirs)
   const ssmToken = grant ? undefined : o.ssm?.issue(key, s.ownerThread)
@@ -118,13 +120,13 @@ function queryOptions(h: Hub, key: string, s: Session, full: boolean, resumed: b
   return {
     ...o.options,
     ...owners && { settingSources: (o.options.settingSources ?? []).filter(x => x !== 'user'), ...owners.model && { model: owners.model }, ...owners.effort && { effort: owners.effort as EffortLevel } },
-    settings: { ...(o.options.settings as object), ...walled, ...owners?.permissions && !grant && { permissions: { ...owners.permissions, deny: [...Array.isArray(owners.permissions.deny) ? owners.permissions.deny : [], ...walled.permissions.deny] } }, ...!full && !s.connectors && { disableClaudeAiConnectors: true } },
+    settings: { ...(o.options.settings as object), ...memory && { autoMemoryDirectory: memory }, ...walled, ...owners?.permissions && !grant && { permissions: { ...owners.permissions, deny: [...Array.isArray(owners.permissions.deny) ? owners.permissions.deny : [], ...walled.permissions.deny] } }, ...!full && !s.connectors && { disableClaudeAiConnectors: true } },
     ...(resumed ? { resume: s.id } : { sessionId: s.id }),
     ...(o.modelOf?.(key) && { model: o.modelOf(key) }),
     ...picks.get(key),
     ...budget !== undefined && { maxBudgetUsd: budget },
     ...grant && laneOptions(grant),
-    systemPrompt: { type: 'preset', preset: 'claude_code' },
+    systemPrompt: { type: 'preset', preset: 'claude_code', ...append && { append, snapshot: false } },
     mcpServers: { ...o.options.mcpServers, ...owners && grantServers(owners.mcp, grant), kage: server },
     disallowedTools: [...o.options.disallowedTools ?? [], 'CronCreate', 'CronDelete', 'CronList'],
     env: { ...env, ...certFileEnv(), ...longOutput, ...compactWindow, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', KAGE_SESSION: '1', ...read, ...o.ssm && { KAGE_SSM_SHIM: o.ssm.shim, PATH: `${o.ssm.shim}:${env.PATH}` }, ...ssmToken && { KAGE_SSM_TOKEN: ssmToken, KAGE_SSM_SOCK: o.ssm!.sock }, ...keysToken && { KAGE_KEYS_TOKEN: keysToken, KAGE_KEYS_SOCK: o.keys!.sock } },
