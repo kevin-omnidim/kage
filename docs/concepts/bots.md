@@ -17,7 +17,7 @@ In a chat, Enter sends, also while the bot works: it reads the new message in th
 
 ## The list in Herdr
 
-The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar: the first three as faces with a name, the rest as rows. A click opens the chat over your work, and a second click closes it. A closed chat has no terminal, so an answer that comes later shows as news.
+The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work, and a second click closes it. A closed chat has no terminal, so an answer that comes later shows as news.
 
 ## Its files
 
