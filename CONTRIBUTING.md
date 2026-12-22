@@ -280,7 +280,7 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | `owner-claude.ts` | The owner's own Claude Code setup as a lean session needs it (#506): the model and effort in `~/.claude/settings.json` and the user MCP servers in `~/.claude.json`, read when each session opens. |
 | `sdk-inbox.ts` | A session's input on the Agent SDK: the tasks waiting for its process, read as one stream. |
 | `tmux-panes.ts` | The other runner: a Claude Code pane per key. |
-| `rex-panes.ts` | With `harness.rexPanes`, wraps the runner so each running session also has a Rex tab that follows it live. |
+| `herdr-panes.ts` | With `harness.herdrPanes`, wraps the runner so each running session also has a Herdr tab that follows it live. |
 | `job-needs.ts` | The MCP tools jobs need, on the hub's clock: a session with no prompt reads the SDK's MCP server status with no model turn (every 10 minutes, only while a job names `needs`), each owner session adds its own status at start, and the owner gets one DM per miss and one when it is back. The miss shows in `kage schedule list` as `blocked:`. |
 | `pane-turn.ts` | Who a tmux pane's turn runs for: the sender file the plugin hook reads, and Kage's owner-only tools in that pane. |
 | `kage-tools.ts` | A session's tools (about 28): the state they share about its tasks (where each came from, who sent it, what Kage posted), and the approval card. The instructions every session reads are `src/core/instructions.ts`. |
