@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { ChatEntry } from '../core/app-contract.ts'
 import { newRoom, ownerSays, giveTurn, spoke, type Room } from '../core/bot-rooms.ts'
 import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, sendRefusal, type Mail } from '../core/bots.ts'
 import type { Conversation, Lane } from '../core/conversations.ts'
@@ -7,8 +8,9 @@ import type { Task } from '../core/task.ts'
 import { botsDir, readBots, readShared, sharedFile, writeBar } from '../runtime/bot-files.ts'
 import { log } from '../runtime/log.ts'
 import type { Store } from '../runtime/store.ts'
+import { managerOf } from './bot-manager.ts'
 
-type State = { mail: Mail[]; rooms: Record<string, Room>; news?: Record<string, string> }
+type State = { mail: Mail[]; rooms: Record<string, Room>; news?: Record<string, string>; unread?: Record<string, number> }
 type Options = {
   dir: string; project: string; memory: string
   store: Pick<Store, 'load' | 'save' | 'schedules' | 'addSchedule' | 'removeSchedule' | 'seen' | 'trust' | 'setTrust'>
@@ -17,32 +19,39 @@ type Options = {
   cardOpen: (key: string) => boolean
   deliver: (c: Conversation, task: Task, place: string, lane: Lane) => Delivery
   say: (key: string, text: string) => { ok: true } | { refused: string }
+  stop: (key: string) => string
+  chat: (key: string) => { entries: ChatEntry[] }
 }
-type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; last: Map<string, { chain: string; hops: number }> }
+export type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; last: Map<string, { chain: string; hops: number }> }
 type Asked = { action?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown }
 
 const WATCHED = 15_000
 const TRIES = 3
 const memoryDir = (o: Options, bot: string) => readBots(o.dir).bots.find(x => x.name === bot)?.kageMemory ? o.memory : `${botsDir(o.dir)}/${bot}/memory`
 const beatId = (bot: string) => `beat-${bot}`
-const save = (b: Bots) => b.o.store.save('bots', b.state)
+export const save = (b: Bots) => b.o.store.save('bots', b.state)
 
-function news(b: Bots, chat: string, text: string) {
-  if (Date.now() - (b.watched.get(chat) ?? 0) > WATCHED) b.state.news = { ...b.state.news, [chat]: text.replace(/\s+/g, ' ').trim().slice(0, 140) }
+export function news(b: Bots, chat: string, text: string) {
+  if (Date.now() - (b.watched.get(chat) ?? 0) <= WATCHED) return
+  b.state.news = { ...b.state.news, [chat]: text.replace(/\s+/g, ' ').trim().slice(0, 140) }
+  b.state.unread = { ...b.state.unread, [chat]: (b.state.unread?.[chat] ?? 0) + 1 }
 }
 function watch(b: Bots, chat: string) {
   b.watched.set(chat, Date.now())
   if (b.state.news?.[chat] === undefined) return
   delete b.state.news[chat]
+  delete b.state.unread?.[chat]
   save(b)
 }
 
+export const botState = (b: Bots, key: string) => b.o.cardOpen(key) ? 'waiting' : b.o.ready(key) === 'busy' ? 'working' : 'idle'
+
 function drawBar(b: Bots) {
-  const { cardOpen, ready, dir } = b.o, fresh = b.state.news ?? {}
-  const state = (key: string) => cardOpen(key) ? 'waiting' : ready(key) === 'busy' ? 'working' : 'idle'
+  const { cardOpen, dir } = b.o, fresh = b.state.news ?? {}, count = b.state.unread ?? {}
+  const state = (key: string) => botState(b, key)
   const bar = JSON.stringify({
-    bots: readBots(dir).bots.map(x => ({ name: x.name, about: x.about, state: state(botKey(x.name)), news: fresh[botKey(x.name)] })),
-    rooms: Object.entries(b.state.rooms).map(([name, r]) => ({ name, members: r.members, state: r.members.some(m => cardOpen(roomKey(m, name))) ? 'waiting' : r.speaking ? 'working' : 'idle', speaking: r.speaking, news: fresh[`#${name}`] })),
+    bots: readBots(dir).bots.map(x => ({ name: x.name, about: x.about, state: state(botKey(x.name)), news: fresh[botKey(x.name)], unread: count[botKey(x.name)] })),
+    rooms: Object.entries(b.state.rooms).map(([name, r]) => ({ name, members: r.members, state: r.members.some(m => cardOpen(roomKey(m, name))) ? 'waiting' : r.speaking ? 'working' : 'idle', speaking: r.speaking, news: fresh[`#${name}`], unread: count[`#${name}`] })),
   })
   if (bar === b.bar) return
   writeBar(dir, bar)
@@ -91,7 +100,7 @@ function pump(b: Bots, now: number) {
   save(b)
 }
 
-function sync(b: Bots, now: number) {
+export function sync(b: Bots, now: number) {
   const { store, dir } = b.o, { bots, errors } = readBots(dir)
   for (const e of errors) if (!b.told.has(e)) { b.told.add(e); log('bot file skipped:', e) }
   const jobs = store.schedules().filter(s => s.id.startsWith('beat-') && botOf(s.key)), paused = (store.load('paused-jobs') ?? {}) as object
@@ -117,7 +126,7 @@ function send(b: Bots, fromKey: string, turn: Task[], to: string, text: string):
   return `Sent to ${to}. Its answer comes here as a message: do not wait or ask again.`
 }
 
-function openRoom(b: Bots, name: string, members: string[]): object {
+export function openRoom(b: Bots, name: string, members: string[]): { ok: true; members: string[] } | { refused: string } {
   const known = readBots(b.o.dir).bots.map(x => x.name), picked = [...new Set(members)], missing = picked.filter(m => !known.includes(m))
   if (!BOT_NAME.test(name)) return { refused: 'a room name is a short lowercase word' }
   if (missing.length) return { refused: `no bot named ${missing.join(', ')}. Bots: ${known.join(', ') || 'none'}` }
@@ -165,7 +174,7 @@ export function hubBots(o: Options) {
       const at = botOf(key), { bots } = readBots(o.dir), bot = bots.find(x => x.name === at?.bot)
       return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), memory: memoryDir(o, bot.name), sharedFile: sharedFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })
     },
-    toolFor: (key: string, turn: () => Task[]) => { const at = botOf(key); return at && { name: at.bot, send: (to: string, text: string) => send(b, key, turn(), to, text) } },
+    toolFor: (key: string, turn: () => Task[]) => { const at = botOf(key); return at && { name: at.bot, send: (to: string, text: string) => send(b, key, turn(), to, text), ...readBots(o.dir).bots.find(x => x.name === at.bot)?.manager && { manage: managerOf(b, at.bot) } } },
     answered(key: string, tasks: Task[], text: string) {
       const at = botOf(key), now = Date.now()
       if (!at) return

@@ -44,7 +44,7 @@ import { smsTools, type SmsCampaigns } from './tools/sms-tools.ts'
 import { answersInThread, SEEN_REACTION } from '../core/blocks.ts'
 import type { FollowDesk } from '../core/follow.ts'
 import { clearFor, closedIn, followedPlace, postAsFollowed, type FollowedPlace } from './followed-place.ts'
-import { askedFirst, botTools } from './tools/bot-tools.ts'
+import { askedFirst, botTools, type BotManager } from './tools/bot-tools.ts'
 import { followTools } from './tools/follow-tools.ts'
 import type { TrustLine, TrustMode } from '../core/trust.ts'
 
@@ -126,7 +126,7 @@ type SessionOptions = {
   turn?: () => Task[]
   ownerChannel?: () => string | undefined
   kagelet?: string
-  persona?: { name: string; send: (to: string, text: string) => string }
+  persona?: { name: string; send: (to: string, text: string) => string; manage?: BotManager }
   dreaming?: string
   dreamLessons?: (a: DreamSend) => string
   flagKnowledge?: (f: NewFlag) => void

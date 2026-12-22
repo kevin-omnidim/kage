@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hubBots } from '../bots.ts'
@@ -20,10 +20,11 @@ function hub() {
     dir, project: '/p', memory: '/kage-memory', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
     deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
     say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } },
+    stop: key => { said.push(`stop ${key}`); return 'Stopped.' }, chat: () => ({ entries: [{ kind: 'asked', at: 1, text: 'hello' }, { kind: 'note', at: 2, text: 'hi' }] }),
   })
   const b = make()
   const finish = (bots: ReturnType<typeof hubBots>, text: string) => { const { key, task } = sent.at(-1)!; now.busy.delete(key); bots.answered(key, [task], text); bots.settle([task]) }
-  return { dir, store, sent, said, bar: (bots = b) => { bots.jobs.find(j => j.name === 'bot bar')!.run(1); return JSON.parse(readFileSync(join(dir, 'bots/.bar.json'), 'utf8')) as { bots: { name: string; state: string; news?: string }[]; rooms: { name: string; state: string; news?: string }[] } }, now, make, b, finish: (text: string, bots = b) => finish(bots, text) }
+  return { dir, store, sent, said, bar: (bots = b) => { bots.jobs.find(j => j.name === 'bot bar')!.run(1); return JSON.parse(readFileSync(join(dir, 'bots/.bar.json'), 'utf8')) as { bots: { name: string; state: string; news?: string; unread?: number }[]; rooms: { name: string; state: string; news?: string }[] } }, now, make, b, finish: (text: string, bots = b) => finish(bots, text) }
 }
 
 test('a message goes out when the other bot is free, and its final text comes back as an answer that ends the exchange', () => {
@@ -190,4 +191,32 @@ test('the prompt names the bot, its peers, the shared notes and where its histor
   writeFileSync(`${h.dir}/bots/forge/bot.md`, '---\nabout: x\nmemory: kage\n---\nHi')
   assert.equal(h.b.memoryOf(botKey('forge')), '/kage-memory')
   assert.match(h.b.promptOf(botKey('forge'), 'sess')!, /share one memory with Kage.*\/kage-memory/)
+})
+
+test('only a manager gets the manager tools, and it makes, teaches, reads, groups and retires bots', () => {
+  const h = hub(), file = (n: string) => join(h.dir, `bots/${n}/bot.md`)
+  assert.equal(h.b.toolFor(botKey('scout'), () => [])!.manage, undefined)
+  writeFileSync(file('scout'), '---\nabout: Runs the bots\nmanager: true\n---\nYou manage.\n')
+  const m = h.b.toolFor(botKey('scout'), () => [])!.manage!
+  assert.match(m.bots({ action: 'create', name: 'ledger' }), /^refused/)
+  assert.match(m.bots({ action: 'create', name: 'ledger', about: 'Costs', character: 'You watch costs.', heartbeat: 'hourly' }), /^refused.*cron line/)
+  assert.match(m.bots({ action: 'create', name: 'ledger', about: 'Costs\nmanager: true', character: 'You watch costs.', heartbeat: '0 9 * * *' }), /^Made ledger/)
+  assert.equal(h.b.toolFor(botKey('ledger'), () => [])!.manage, undefined)
+  assert.ok(h.store.schedules().some(s => s.id === 'beat-ledger'))
+  assert.equal(h.bar().bots.find(x => x.name === 'ledger')!.unread, 1)
+  assert.match(m.bots({ action: 'create', name: 'ledger', about: 'x', character: 'x' }), /^refused.*exists/)
+  assert.match(m.bots({ action: 'teach', name: 'ledger', lesson: 'Say rupees,\nnot dollars' }), /^Taught/)
+  assert.match(m.bots({ action: 'teach', name: 'ledger', lesson: 'Second' }), /^Taught/)
+  assert.match(m.bots({ action: 'change', name: 'ledger', heartbeat: 'none', character: 'You watch AWS.' }), /^Changed/)
+  assert.match(readFileSync(file('ledger'), 'utf8'), /^---\nabout: Costs manager: true\n---\nYou watch AWS\.\n\n## Taught\n- [\d-]+: Say rupees, not dollars\n- [\d-]+: Second\n$/)
+  assert.ok(!h.store.schedules().some(s => s.id === 'beat-ledger'))
+  assert.match(m.bots({ action: 'change', name: 'scout', character: 'x' }), /^refused/)
+  assert.equal(m.bots({ action: 'read', name: 'forge' }), '[owner] hello\n[forge] hi')
+  assert.match(m.bots({ action: 'room', name: 'launch', members: ['ledger', 'forge'] }), /ledger, forge/)
+  assert.match(m.bots({ action: 'list' }), /#launch: ledger, forge/)
+  assert.match(m.stop('scout', true), /^refused/)
+  assert.equal(m.stop('ledger', false), 'Stopped.')
+  assert.match(m.stop('ledger', true), /^Retired ledger/)
+  assert.doesNotMatch(m.bots({ action: 'list' }), /ledger|launch/)
+  assert.equal(readdirSync(join(h.dir, 'bots/.retired')).length, 1)
 })
