@@ -2,7 +2,7 @@ import type { ChatEntry } from './app-contract.ts'
 import { isSilent } from './bots.ts'
 
 export type Said = { by: 'you' | 'bot' | 'wake' | 'step'; text: string; at: number }
-export type ChatView = { lines: { by: string; text: string; at: number }[]; doing?: string }
+export type ChatView = { lines: { by: string; text: string; at: number }[]; doing?: string; since?: number }
 
 export function botScreen() {
   let woke: { text: string; at: number } | undefined, draft: typeof woke
@@ -38,6 +38,8 @@ export function botScreen() {
 const VIEW_LINES = 80
 export function chatView(entries: readonly ChatEntry[], busy: boolean): ChatView {
   const screen = botScreen(), said = [...screen.show(entries), ...busy ? [] : screen.settle()]
-  const doing = busy ? said.at(-1) : undefined
-  return { lines: said.filter(s => s.by !== 'step').slice(-VIEW_LINES), ...doing?.by === 'step' && { doing: doing.text } }
+  const newest = said.at(-1), done = new Set(entries.flatMap(e => e.kind === 'result' ? [e.of] : [])), from = entries.findLastIndex(e => e.kind === 'asked' || e.kind === 'wake')
+  const open = busy ? entries.slice(from + 1).find(e => e.kind === 'step' && !done.has(e.id)) : undefined
+  const doing = open?.kind === 'step' ? { doing: open.title || open.tool, since: open.at } : busy && newest?.by === 'step' && { doing: newest.text }
+  return { lines: said.filter(s => s.by !== 'step').slice(-VIEW_LINES), ...doing }
 }

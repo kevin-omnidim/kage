@@ -73,3 +73,13 @@ test('the model and effort shown are those of the newest answer, never of a made
   assert.deepEqual(ranOn([line('claude-opus-5-6', 'medium'), line('claude-sonnet-5-6', 'high'), line('<synthetic>'), 'cut "assistant"']), { model: 'claude-sonnet-5-6', effort: 'high' })
   assert.equal(ranOn([]), undefined)
 })
+
+test('while a bot works, the view names the step it waits for, not the last one it started', () => {
+  const at = Date.parse('2026-12-22T05:00:00Z'), step = (id: string, title: string, n: number) => ({ kind: 'step' as const, at: at + n, id, tool: 'Bash', title, detail: '' })
+  const asked = { kind: 'asked' as const, at, text: 'why?' }, done = (of: string) => ({ kind: 'result' as const, at: at + 9, of, text: '', failed: false, images: 0 })
+  const lost = step('old', 'Cut off', -5)
+  const entries = [lost, asked, step('a', 'Search the logs', 1), step('b', 'Read the docs', 2), done('b')]
+  assert.deepEqual(chatView(entries, true), { lines: [{ by: 'you', text: 'why?', at }], doing: 'Search the logs', since: at + 1 })
+  assert.equal(chatView([...entries, done('a')], true).doing, 'Read the docs')
+  assert.equal(chatView(entries, false).doing, undefined)
+})
