@@ -242,7 +242,7 @@ const sdkLib = harness.runtime === 'tmux' ? undefined : await loadSdk()
 const kag = hubKagelets({ dir: DIR, kl, mem: MEM, store, ledgers, runs, title: Title, notify: text => void owner.say(text), hasSdk: () => !!sdk,
   runNow: (id, now, lead) => schedules.runNow(id, now, lead), toSession: (key, task) => toSession(key, task), lanes: { busy: key => d.ready(key) === 'busy', last: key => runner.lastActivity(key), cut: key => void d.endThread(key, true) },
   idle: key => !isClosed(key) && d.ready(key) === 'ready' && d.startsNow(key, Date.now()), paused: now => limits.paused(now)?.until, tripwires: () => config.tripwires, readRoutes: () => config.dbRead?.routes ?? {}, openHome: homeThread({ title: Title, bot, user, ids: slack.ids }) })
-const bots = hubBots({ dir: DIR, project: PROJECT, memory: MEM.own, store, ready: key => d.ready(key), paused: () => !!limits.paused(), cardOpen: key => deferred.pending(key, Date.now()), deliver, say: (key, text) => commands.tell(key, text, 'terminal'), stop: key => stopThread(key, true), chat: key => readChat(key) }), readChat = chatReader({ project: PROJECT, shots: `${DIR}/files/shots`, idOf: k => d.saved()[k], keys: sessionKeys, ownerKey: OWNER_KEY, secrets })
+const bots = hubBots({ dir: DIR, project: PROJECT, memory: MEM.own, store, ready: key => d.ready(key), paused: () => !!limits.paused(), cardOpen: key => deferred.pending(key, Date.now()), deliver, say: (key, text) => commands.tell(key, text, 'terminal'), stop: key => stopThread(key, true), tune: (key, pick) => void sdk?.tune(key, pick).catch(e => log('bot model not switched', e)), chat: key => readChat(key) }), readChat = chatReader({ project: PROJECT, shots: `${DIR}/files/shots`, idOf: k => d.saved()[k], keys: sessionKeys, ownerKey: OWNER_KEY, secrets })
 const sessionOptions = (claude: string) => sdkSessionOptions({ code: CODE, ownMemory: MEM.own, pluginsOff: harness.pluginsOff, claude })
 const needs = needsWatch({ store, placeOf, notify: t => owner.say(t), probesOn: () => tripwireCfg(config.tripwires ?? {}).on, ...sdkLib && { look: sdkLook(sdkLib.lib.query as Parameters<typeof sdkLook>[0], sessionOptions(sdkLib.claude)) } })
 const reporter = config.report?.enabled !== false ? issueReporter({ code: CODE, repo: config.report?.repo ?? undefined, version: () => VERSION, perDay: config.report?.perDay ?? 3, names: slack.knownNames, redact: config.report?.redact }) : undefined
@@ -285,7 +285,7 @@ const sdk = sdkLib ? sdkSessions({
     siri?.ended(key, () => turnReplies(transcript))
   },
   budgetOf: kag.budgetOf, promptOf: bots.promptOf, memoryOf: bots.memoryOf, onAnswer: bots.answered,
-  modelOf: key => modelFor(key, config.harness?.jobModel, k => k.includes('#side-kdream-') ? DEFAULT_MODEL : k.startsWith('voice:') && config.connectors?.voice?.model ? config.connectors.voice.model : kag.modelOf(k), id => store.schedules().find(s => s.id === id)?.model),
+  effortOf: key => bots.pickOf(key)?.effort, onPick: bots.picked, modelOf: key => bots.pickOf(key)?.model ?? modelFor(key, config.harness?.jobModel, k => k.includes('#side-kdream-') ? DEFAULT_MODEL : k.startsWith('voice:') && config.connectors?.voice?.model ? config.connectors.voice.model : kag.modelOf(k), id => store.schedules().find(s => s.id === id)?.model),
   onBlocked: blocked, onDropped: dropped,
   onTurn: (key, tasks, limit, done) => { limits.turn(key, tasks, limit, Date.now(), done); if (done) for (const n of unpostedNudges(tasks, ledgers.text('posted'))) d.task(key, n, Date.now()) },
   grantOf: kag.grantOf, allowOf: kag.allowOf, reviewHeld: kag.reviewHeld,

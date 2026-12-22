@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppCard, ChatCursor, ChatEntry } from '../core/app-contract.ts'
-import { chatEntries, maskSecrets } from '../core/chat.ts'
+import { chatEntries, maskSecrets, ranOn, type Ran } from '../core/chat.ts'
 import { approvalPreview, cardTitle } from '../core/preview.ts'
 import { heldCommand } from '../core/held.ts'
 import { appToken, linkToken, readToken } from './owner-key.ts'
@@ -12,7 +12,7 @@ import { linesBefore, newLines } from './transcript-tail.ts'
 const TAIL = 1_000_000
 const MOST = 32_000_000
 const sizeOf = (file: string) => { try { return statSync(file).size } catch { return 0 } }
-export type ChatPage = { entries: ChatEntry[]; next: number; from: number; prev?: string }
+export type ChatPage = { entries: ChatEntry[]; next: number; from: number; prev?: string; ran?: Ran }
 
 const SESSION_ID = /^[\w-]{1,80}$/
 
@@ -87,14 +87,16 @@ function withShots(entries: ChatEntry[], lines: string[], save: ShotSaver | unde
   return entries.map(e => e.kind === 'result' && byTool.get(e.of)?.length ? { ...e, shots: byTool.get(e.of) } : e)
 }
 
+const ranPart = (lines: string[]) => { const ran = ranOn(lines); return ran && { ran } }
+
 export function chatPage(file: string, after: number | undefined, mask: (s: string) => string, save?: ShotSaver): ChatPage {
   const size = sizeOf(file)
   if (after !== undefined && after <= size && size - after <= MOST) {
     const { lines, offset } = newLines(file, after)
-    return { entries: withShots(chatEntries(lines, mask), lines, save), next: offset, from: after }
+    return { entries: withShots(chatEntries(lines, mask), lines, save), next: offset, from: after, ...ranPart(lines) }
   }
   const w = linesBefore(file, size, SPAN)
-  return { entries: withShots(chatEntries(w.lines, mask), w.lines, save), next: w.to, from: w.from }
+  return { entries: withShots(chatEntries(w.lines, mask), w.lines, save), next: w.to, from: w.from, ...ranPart(w.lines) }
 }
 
 export function earlierPage(file: string, before: number, mask: (s: string) => string, save?: ShotSaver): ChatPage {

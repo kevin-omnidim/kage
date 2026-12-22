@@ -20,6 +20,7 @@ function hub() {
     dir, project: '/p', memory: '/kage-memory', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
     deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
     say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } },
+    tune: (key, pick) => { said.push(`tune ${key} ${JSON.stringify(pick)}`) },
     stop: key => { said.push(`stop ${key}`); return 'Stopped.' }, chat: () => ({ entries: [{ kind: 'asked', at: 1, text: 'hello' }, { kind: 'note', at: 2, text: 'hi' }] }),
   })
   const b = make()
@@ -219,4 +220,18 @@ test('only a manager gets the manager tools, and it makes, teaches, reads, group
   assert.match(m.stop('ledger', true), /^Retired ledger/)
   assert.doesNotMatch(m.bots({ action: 'list' }), /ledger|launch/)
   assert.equal(readdirSync(join(h.dir, 'bots/.retired')).length, 1)
+})
+
+test('a bot keeps the model and effort picked for it, in its file, and every seat of it switches at once', () => {
+  const h = hub(), key = botKey('forge'), ask = (m: object) => h.b.command({ name: 'forge', ...m })
+  ask({ action: 'room', name: 'launch', members: ['scout', 'forge'] })
+  assert.deepEqual(ask({ action: 'tune', model: 'sonnet', effort: 'high' }), { ok: true })
+  assert.deepEqual(h.said, [key, roomKey('forge', 'launch')].map(k => `tune ${k} {"model":"sonnet","effort":"high"}`))
+  assert.equal(h.make().pickOf(key)!.effort, 'high')
+  ask({ action: 'tune', model: 'none' })
+  assert.deepEqual([h.b.pickOf(key)!.model, h.b.pickOf(key)!.effort], [undefined, 'high'])
+  assert.match((ask({ action: 'tune', model: 'gpt' }) as { refused: string }).refused, /model must be/)
+  assert.equal(h.b.picked(key, { model: 'opus' }), true)
+  assert.deepEqual([h.b.pickOf(key)!.model, h.b.pickOf(key)!.effort], ['opus', undefined])
+  assert.equal(h.b.picked('C1:1.1', { model: 'opus' }), false)
 })

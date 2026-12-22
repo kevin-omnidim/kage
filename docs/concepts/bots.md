@@ -17,7 +17,7 @@ In a chat, Enter sends, also while the bot works: it reads the new message in th
 
 ## The list in Herdr
 
-The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. The chat is a second mod, `mods/bot-chat`: formatted messages, what the bot does now, Stop, and Yes and No for an approval card. The button beside the cross opens the same chat as a tab in the main window. Enter sends, Shift+Enter starts a new line, and text you did not send is kept for the next time you open it. It runs on `kage bot view`, `say`, `answer` and `cut`, which act as the owner, so a session's shell is refused them. A closed chat has no terminal, so an answer that comes later shows as news.
+The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. The chat is a second mod, `mods/bot-chat`: formatted messages, what the bot does now, Stop, and Yes and No for an approval card. The button beside the cross opens the same chat as a tab in the main window. Under the message box are the model and the thinking effort of the bot. They show what its last answer really ran on, read from the transcript, and a click opens a menu to change them. Enter sends, Shift+Enter starts a new line, and text you did not send is kept for the next time you open it. It runs on `kage bot view`, `say`, `answer` and `cut`, which act as the owner, so a session's shell is refused them. A closed chat has no terminal, so an answer that comes later shows as news.
 
 ## Its files
 
@@ -25,7 +25,7 @@ Everything is in `~/.config/kage/bots/`. Edit a file and the bot follows it: the
 
 | File | Holds |
 |---|---|
-| `<name>/bot.md` | `about` (one line, which the other bots see), `heartbeat` (a cron line in local time; leave it out for a bot that never wakes by itself), `memory: kage` (use Kage's own memory folder, not one of its own), `manager: true` (it may manage the other bots), and below them its character |
+| `<name>/bot.md` | `about` (one line, which the other bots see), `heartbeat` (a cron line in local time; leave it out for a bot that never wakes by itself), `memory: kage` (use Kage's own memory folder, not one of its own), `manager: true` (it may manage the other bots), `model` and `effort` (left out: your own Claude Code default), and below them its character |
 | `<name>/memory/` | What it learned. Only this bot loads it |
 | `shared.md` | Facts for every bot, one line each. Each bot reads it when its session starts and may add to it |
 
@@ -50,7 +50,7 @@ A message from another bot never counts as your yes. On a turn you did not start
 
 | Tool | Does |
 |---|---|
-| `manage_bots` | Lists bots, reads a bot's chat, creates one (12 at most), teaches one a lasting lesson, changes its job or wake times, sets who is in a room |
+| `manage_bots` | Lists bots, reads a bot's chat, creates one (12 at most), teaches one a lasting lesson, changes its job, wake times, model or thinking effort, sets who is in a room |
 | `sessions` | Lists your coding sessions in Herdr and shows what one says now |
 | `stop_bot` | Stops a bot, or retires it: its folder moves to `bots/.retired/` |
 | `message_session` | Writes to one of your coding sessions. The message says it is from the bot, not from you |
@@ -58,6 +58,10 @@ A message from another bot never counts as your yes. On a turn you did not start
 It uses these on its own wakes too, and `manage_kagelet` and `tell_kagelet` with them. Posting as you, phoning, messaging people and changing settings still wait for your message or a card.
 
 A lesson is a dated line under `## Taught` in the bot's file, and applies when its session next starts. The file before a change is kept as `bot.md.before`. A new bot shows in the list with an unread mark.
+
+## Model and thinking
+
+Pick them in the chat window, tell the bot in words ("use opus max"), or run `kage bot tune scout --model opus --effort high`. `none` goes back to the default. The pick is kept in the bot's file, applies from its next step, and holds in its rooms too. A room shows what each of its bots runs on.
 
 ## Check and undo
 
@@ -83,3 +87,4 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-22: the Herdr chat is a drawn window over `kage bot view`, not `kage bot chat` in a terminal: a terminal shows raw Markdown, cuts words and loses a draft. `kage bot chat` stays for any other terminal.
 - 2026-12-22: a manager runs the bots, sessions and kagelets without asking first, because the owner wants one bot that runs the system. What reaches other people or changes Kage's own settings still waits for the owner, since a wake can be started by text that others wrote. Retiring keeps the files.
 - 2026-12-22: teaching is a line in the bot's own file, not a message, so it outlives the chat.
+- 2026-12-22: the chat shows the model of the last answer, not of the setting, because a setting can name a family (`opus`) and a default can change under it. Two separate small controls in the message box, model and effort, follow Hermes desktop, and the menu rows with one line of help follow Grok and Claude.

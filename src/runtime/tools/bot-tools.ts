@@ -1,7 +1,8 @@
 import { z } from 'zod'
+import { EFFORTS, MODELS } from '../../core/config.ts'
 import type { KageTool, ToolContext } from '../kage-tools.ts'
 
-export type BotAsk = { action: string; name?: string; about?: string; character?: string; heartbeat?: string; lesson?: string; members?: string[] }
+export type BotAsk = { action: string; name?: string; about?: string; character?: string; heartbeat?: string; lesson?: string; model?: string; effort?: string; members?: string[] }
 export type BotManager = {
   bots: (ask: BotAsk) => string
   stop: (name: string, retire: boolean) => string
@@ -33,7 +34,7 @@ export function botTools(c: ToolContext): KageTool[] {
 function managerTools({ s }: ToolContext, m: BotManager): KageTool[] {
   return [{
     name: 'manage_bots',
-    description: 'Manage the owner\'s bots. list: every bot, its state, wake times and open messages. read: the last messages of one bot\'s chat. create: a new bot (name, about, character, heartbeat). teach: add one lasting lesson to a bot. change: a bot\'s about, character or heartbeat. room: make a group chat or set who is in it (name, members). A changed character applies when the bot\'s session next starts, so tell it with message_bot too when it must know now.',
+    description: 'Manage the owner\'s bots. list: every bot, its state, wake times and open messages. read: the last messages of one bot\'s chat. create: a new bot (name, about, character, heartbeat). teach: add one lasting lesson to a bot. change: a bot\'s about, character, heartbeat, model or effort. room: make a group chat or set who is in it (name, members). A changed character applies when the bot\'s session next starts, so tell it with message_bot too when it must know now.',
     shape: {
       action: z.enum(['list', 'read', 'create', 'teach', 'change', 'room']),
       name: s.optional().describe('the bot or the room: a short lowercase word'),
@@ -41,6 +42,8 @@ function managerTools({ s }: ToolContext, m: BotManager): KageTool[] {
       character: s.optional().describe('create, change: who it is, its job, what it checks on a heartbeat, what it never does, how it writes to the owner'),
       heartbeat: s.optional().describe('create, change: when it wakes by itself, a cron line in local time like "0 10,14,18 * * *", or none. Each wake costs a model turn'),
       lesson: s.optional().describe('teach: the rule and why, in one line'),
+      model: z.enum([...MODELS, 'none']).optional().describe('change: the model it runs on; none is the owner\'s default'),
+      effort: z.enum([...EFFORTS, 'none']).optional().describe('change: how hard it thinks; none is the default'),
       members: z.array(z.string()).optional().describe('room: 2 to 6 bot names'),
     },
     run: async args => result(m.bots(args as BotAsk)),

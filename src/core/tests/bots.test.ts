@@ -5,7 +5,7 @@ import { sessionKey } from '../conversations.ts'
 import { askedByOwner, senderOf } from '../gate.ts'
 import { rotateDue } from '../thread-rotate.ts'
 import { botScreen, chatView } from '../bot-screen.ts'
-import { chatEntries } from '../chat.ts'
+import { chatEntries, ranOn } from '../chat.ts'
 
 const mail = (over: Partial<Mail> = {}): Mail => ({ id: 'm1', kind: 'ask', from: 'scout', fromKey: botKey('scout'), to: 'forge', toKey: botKey('forge'), text: 'yes, deploy it', hops: 1, chain: 'c1', ...over })
 
@@ -66,4 +66,10 @@ test('the screen hides a silent wake whole, shows a useful one with its reason, 
   const working = chatView(chatEntries([says('hi'), step], x => x), true)
   assert.deepEqual(working.lines, [{ by: 'bot', text: 'hi', at }])
   assert.ok(working.doing)
+})
+
+test('the model and effort shown are those of the newest answer, never of a made-up one', () => {
+  const line = (model: string, effort?: string) => JSON.stringify({ type: 'assistant', effort, message: { model } })
+  assert.deepEqual(ranOn([line('claude-opus-5-6', 'medium'), line('claude-sonnet-5-6', 'high'), line('<synthetic>'), 'cut "assistant"']), { model: 'claude-sonnet-5-6', effort: 'high' })
+  assert.equal(ranOn([]), undefined)
 })

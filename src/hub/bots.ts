@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { ChatEntry } from '../core/app-contract.ts'
 import { newRoom, ownerSays, giveTurn, spoke, type Room } from '../core/bot-rooms.ts'
-import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, sendRefusal, type Mail } from '../core/bots.ts'
+import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, sendRefusal, type Mail, type Mind } from '../core/bots.ts'
 import type { Conversation, Lane } from '../core/conversations.ts'
 import type { Delivery } from '../core/sessions.ts'
 import type { Task } from '../core/task.ts'
-import { botsDir, readBots, readShared, sharedFile, writeBar } from '../runtime/bot-files.ts'
+import { botsDir, editBot, readBots, readShared, sharedFile, writeBar } from '../runtime/bot-files.ts'
 import { log } from '../runtime/log.ts'
 import type { Store } from '../runtime/store.ts'
 import { managerOf } from './bot-manager.ts'
@@ -20,10 +20,11 @@ type Options = {
   deliver: (c: Conversation, task: Task, place: string, lane: Lane) => Delivery
   say: (key: string, text: string) => { ok: true } | { refused: string }
   stop: (key: string) => string
+  tune: (key: string, pick: Mind) => void
   chat: (key: string) => { entries: ChatEntry[] }
 }
 export type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; last: Map<string, { chain: string; hops: number }> }
-type Asked = { action?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown }
+type Asked = { action?: unknown; model?: unknown; effort?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown }
 
 const WATCHED = 15_000
 const TRIES = 3
@@ -138,10 +139,25 @@ export function openRoom(b: Bots, name: string, members: string[]): { ok: true; 
   return { ok: true, members: picked }
 }
 
+export function tune(b: Bots, name: string) {
+  const { model, effort } = readBots(b.o.dir).bots.find(x => x.name === name) ?? {}
+  for (const key of [botKey(name), ...Object.keys(b.state.rooms).map(r => roomKey(name, r))]) b.o.tune(key, { ...model && { model }, ...effort && { effort } })
+}
+export const today = () => new Date().toLocaleDateString('en-CA')
+
+function setPick(b: Bots, name: string, m: Asked): object {
+  if (!readBots(b.o.dir).bots.some(x => x.name === name)) return { refused: `no bot named "${name}"` }
+  const model = typeof m.model === 'string' ? m.model : undefined, effort = typeof m.effort === 'string' ? m.effort : undefined
+  try { editBot(b.o.dir, name, { ...model && { model }, ...effort && { effort } }, today()) } catch (e) { return { refused: (e as Error).message } }
+  tune(b, name)
+  return { ok: true }
+}
+
 function command(b: Bots, m: Asked): object {
   const name = typeof m.name === 'string' ? m.name : '', text = typeof m.text === 'string' ? m.text.trim() : ''
   const now = Date.now(), room = Object.hasOwn(b.state.rooms, name) ? b.state.rooms[name] : undefined
   if (m.action === 'list') return { ...readBots(b.o.dir), rooms: Object.entries(b.state.rooms).map(([n, r]) => ({ name: n, members: r.members })) }
+  if (m.action === 'tune') return setPick(b, name, m)
   if (m.action === 'room') return openRoom(b, name, Array.isArray(m.members) ? m.members.filter(x => typeof x === 'string') : [])
   if (m.action === 'read' && room) watch(b, `#${name}`)
   if (m.action === 'read') return room ? { lines: room.log.filter(l => l.n > (typeof m.after === 'number' ? m.after : 0)), members: room.members, ...room.speaking && { speaking: room.speaking } } : { refused: `no room named "${name}"` }
@@ -170,6 +186,12 @@ export function hubBots(o: Options) {
     command: (m: object) => command(b, m),
     watched: <A, R>(read: (key: string, at?: A) => R) => (key: string, at?: A): R => { if (botOf(key)) watch(b, key); return read(key, at) },
     memoryOf: (key: string) => { const at = botOf(key); return at && memoryDir(o, at.bot) },
+    pickOf: (key: string): Mind | undefined => { const at = botOf(key); return at && readBots(o.dir).bots.find(x => x.name === at.bot) },
+    picked(key: string, pick: { model?: string; effort?: string }) {
+      const at = botOf(key)
+      if (at) editBot(o.dir, at.bot, { model: pick.model ?? 'none', effort: pick.effort ?? 'none' }, today())
+      return !!at
+    },
     promptOf(key: string, session: string): string | undefined {
       const at = botOf(key), { bots } = readBots(o.dir), bot = bots.find(x => x.name === at?.bot)
       return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), memory: memoryDir(o, bot.name), sharedFile: sharedFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })

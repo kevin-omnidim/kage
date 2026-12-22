@@ -46,6 +46,17 @@ function channelWhere(content: string, mask: Mask): ChatWhere | undefined {
 }
 const detailOf = (i: Record<string, unknown>) => typeof i.command === 'string' ? i.command : JSON.stringify(i, null, 2)
 
+export type Ran = { model: string; effort?: string }
+export function ranOn(lines: readonly string[]): Ran | undefined {
+  for (const line of [...lines].reverse()) {
+    if (!line.includes('"assistant"')) continue
+    try {
+      const l = JSON.parse(line) as { type?: string; effort?: unknown; message?: { model?: unknown } }
+      if (l.type === 'assistant' && typeof l.message?.model === 'string' && l.message.model.startsWith('claude-')) return { model: l.message.model, ...typeof l.effort === 'string' && { effort: l.effort } }
+    } catch {}
+  }
+}
+
 type Block = { type?: string; id?: string; tool_use_id?: string; text?: string; name?: string; input?: Record<string, unknown>; is_error?: boolean; content?: unknown }
 type Line = { type?: string; isMeta?: boolean; isCompactSummary?: boolean; timestamp?: string; message?: { content?: unknown } }
 type Mask = (s: string) => string

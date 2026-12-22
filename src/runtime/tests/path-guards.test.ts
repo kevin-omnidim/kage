@@ -416,7 +416,7 @@ describe("a session's shell cannot run a kage command that acts as the owner", (
     no('echo yes | env -u KAGE_CLAUDE node /x/src/cli/bot-chat.ts scout')
     no('node /x/src/cli/bot.ts room launch a b')
     no('kage bot chat scout')
-    for (const verb of ['view scout', 'say scout hi', 'answer c1 yes', 'cut scout']) no(`kage bot ${verb}`)
+    for (const verb of ['view scout', 'say scout hi', 'answer c1 yes', 'cut scout', 'tune scout --model opus']) no(`kage bot ${verb}`)
     no('env -u KAGE_CLAUDE node /x/src/cli/bot-view.ts say scout hi')
   })
   test('the read commands and words that only mention them still run', () => {

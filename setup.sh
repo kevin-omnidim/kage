@@ -92,6 +92,7 @@ Bots|bot view|<name or #room> [--since rev]|The chat as JSON for a graphical cli
 Bots|bot say|<name or #room> <text>|Send one message to a bot or a group chat, and return at once|kage bot say scout What changed today?
 Bots|bot answer|<card> <yes or no>|Answer one approval card, by the id that kage bot view shows|kage bot answer c12 yes
 Bots|bot cut|<name>|Stop what a bot is doing now. Its chat stays|kage bot cut scout
+Bots|bot tune|<name> [--model m] [--effort e]|Set the model (fable, opus, sonnet, haiku) or the thinking effort (low, medium, high, xhigh, max) of a bot, or none for the default. It applies from its next step|kage bot tune scout --model opus --effort high
 Bots|bot room|<room> <bot> <bot> [more bots]|Make a group chat of 2 to 6 bots, or change who is in it|kage bot room launch scout forge
 People|person add|<person> or <app id> <owner>|Let a person tag Kage (a mention, member id, email, name or @handle), or an agent with the person or agent it answers to|kage person add priya
 People|person rm|<person or app id>|Take a person or an agent off the list; whoever answers to them goes too|kage person rm priya
@@ -465,7 +466,7 @@ case "${1:-}" in
   bot) case "${2:-}" in
       list|add|room) node src/cli/bot.ts "${@:2}" ;;
       chat) node src/cli/bot-chat.ts "${@:3}" ;;
-      view|say|answer|cut) node src/cli/bot-view.ts "${@:2}" ;;
+      view|say|answer|cut|tune) node src/cli/bot-view.ts "${@:2}" ;;
       *) verbs bot ;;
     esac ;;
   relay) node src/cli/relay.ts "${@:2}" ;;

@@ -64,7 +64,7 @@ export type SdkOptions = {
   grantOf?: (key: string) => string[] | undefined; allowOf?: (key: string) => string[]; reviewHeld?: (key: string, command: string) => Promise<Review>
   onTool?: (key: string, tool: string, refused?: string) => void
   budgetOf?: (key: string) => number | undefined
-  modelOf?: (key: string) => string | undefined
+  modelOf?: (key: string) => string | undefined; effortOf?: (key: string) => EffortLevel | undefined; onPick?: (key: string, pick: Pick) => boolean
   promptOf?: (key: string, session: string) => string | undefined; memoryOf?: (key: string) => string | undefined
   onAnswer?: (key: string, tasks: Task[], text: string) => void
   ssm?: { sock: string; shim: string; issue: (key: string, ownerSession: boolean) => string | undefined; drop: (key: string) => void }
@@ -87,7 +87,7 @@ function kageServer({ o, picks }: Hub, key: string, s: Session, full: boolean, v
       model: z.enum([...MODELS, 'default']).optional(),
       effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'default']).optional().describe('reasoning effort; maximum or ultra means max'),
     }, async a => {
-      const pick: Pick = { ...picks.get(key) }
+      const model = o.modelOf?.(key), effort = o.effortOf?.(key), pick: Pick = o.onPick ? { ...model && { model }, ...effort && { effort }, ...picks.get(key) } : { ...picks.get(key) }
       if (a.model) {
         await q().setModel(a.model === 'default' ? undefined : a.model)
         if (a.model === 'default') delete pick.model; else pick.model = a.model
@@ -96,7 +96,7 @@ function kageServer({ o, picks }: Hub, key: string, s: Session, full: boolean, v
         await q().applyFlagSettings({ effortLevel: a.effort === 'default' ? null : a.effort })
         if (a.effort === 'default') delete pick.effort; else pick.effort = a.effort
       }
-      picks.set(key, { ...pick })
+      if (!o.onPick?.(key, pick)) picks.set(key, { ...pick })
       log('set_model', logKey(key), s.sender, pick.model ?? 'default', pick.effort ?? 'default')
       return { content: [{ type: 'text' as const, text: `This thread now runs on ${pick.model ?? 'the default model'} at ${pick.effort ?? 'default'} effort.` }] }
     })],
@@ -122,7 +122,7 @@ function queryOptions(h: Hub, key: string, s: Session, full: boolean, resumed: b
     ...owners && { settingSources: (o.options.settingSources ?? []).filter(x => x !== 'user'), ...owners.model && { model: owners.model }, ...owners.effort && { effort: owners.effort as EffortLevel } },
     settings: { ...(o.options.settings as object), ...memory && { autoMemoryDirectory: memory }, ...walled, ...owners?.permissions && !grant && { permissions: { ...owners.permissions, deny: [...Array.isArray(owners.permissions.deny) ? owners.permissions.deny : [], ...walled.permissions.deny] } }, ...!full && !s.connectors && { disableClaudeAiConnectors: true } },
     ...(resumed ? { resume: s.id } : { sessionId: s.id }),
-    ...(o.modelOf?.(key) && { model: o.modelOf(key) }),
+    ...(o.modelOf?.(key) && { model: o.modelOf(key) }), ...(o.effortOf?.(key) && { effort: o.effortOf(key) }),
     ...picks.get(key),
     ...budget !== undefined && { maxBudgetUsd: budget },
     ...grant && laneOptions(grant),
@@ -219,7 +219,13 @@ export function sdkSessions(o: SdkOptions) {
   }
   const turnOf = (key: string) => { const s = sessions.get(key); return s && !s.stopped && s.state !== 'idle' ? s.turn[0]?.uuid : undefined }
   const ownerTurn = (key: string) => turnOf(key) !== undefined && sessions.get(key)!.sender === 'owner'
-  return { runner, ownerTurn, turnOf, running: () => new Set([...sessions.values()].map(s => s.id)), usage: () => [...sessions.values()].find(s => s.run && !s.stopped)?.run!.q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }) }
+  const tune = async (key: string, pick: Pick) => {
+    h.picks.delete(key)
+    const q = sessions.get(key)?.run?.q
+    await q?.setModel(pick.model)
+    await q?.applyFlagSettings({ effortLevel: pick.effort ?? null })
+  }
+  return { runner, tune, ownerTurn, turnOf, running: () => new Set([...sessions.values()].map(s => s.id)), usage: () => [...sessions.values()].find(s => s.run && !s.stopped)?.run!.q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }) }
 }
 
 
