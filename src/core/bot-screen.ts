@@ -1,8 +1,8 @@
 import type { ChatEntry } from './app-contract.ts'
-import { isSilent } from './bots.ts'
+import { isSilent, type Said as Kept, type SaidFile } from './bots.ts'
 
-export type Said = { by: 'you' | 'bot' | 'wake' | 'step'; text: string; at: number }
-export type ChatView = { lines: { by: string; text: string; at: number }[]; doing?: string; since?: number }
+export type Said = { by: 'you' | 'bot' | 'wake' | 'step'; text: string; at: number; files?: SaidFile[] }
+export type ChatView = { lines: Kept[]; doing?: string; since?: number }
 
 export function botScreen() {
   let woke: { text: string; at: number } | undefined, draft: typeof woke
@@ -22,7 +22,7 @@ export function botScreen() {
           out.push(...settle())
           const at = typed.indexOf(e.text.trim())
           if (at >= 0) typed.splice(at, 1)
-          else out.push({ by: 'you', text: e.text, at: e.at })
+          else out.push({ by: 'you', text: e.text, at: e.at, ...e.files?.length && { files: e.files.map(({ name, ref }) => ({ name, ...ref && { ref } })) } })
         } else if (e.kind === 'wake') { out.push(...settle()); woke = { text: e.text.split('\n')[0]!, at: e.at } }
         else if (e.kind === 'note' || e.kind === 'reply') {
           if (woke === undefined) out.push({ by: 'bot', text: e.text, at: e.at })

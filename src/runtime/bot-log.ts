@@ -31,5 +31,5 @@ export function keepLines(file: string, said: readonly Said[], mark?: Mark) {
   const last = readKept(file).lines.at(-1)?.at ?? 0, fresh = said.filter(l => l.at > last)
   if (!fresh.length && !mark) return
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  appendFileSync(file, [...fresh.map(({ at, by, text }) => ({ at, by, text })), ...mark ? [mark] : []].map(x => `\n${JSON.stringify(x)}`).join(''), { mode: 0o600 })
+  appendFileSync(file, [...fresh.map(({ at, by, text, files }) => ({ at, by, text, files })), ...mark ? [mark] : []].map(x => `\n${JSON.stringify(x)}`).join(''), { mode: 0o600 })
 }

@@ -12,7 +12,9 @@ export type Mind = { model?: typeof MODELS[number]; effort?: typeof EFFORTS[numb
 const oneOf = <T extends string>(all: readonly T[], v?: string) => all.find(x => x === v)
 export type Mail = { id: string; kind: 'ask' | 'answer' | 'room'; from: string; fromKey: string; to: string; toKey: string; text: string; hops: number; chain: string; sent?: true; tries?: number }
 
-export type Said = { by: string; text: string; at: number }
+export type SaidFile = { name: string; ref?: string }
+export type Said = { by: string; text: string; at: number; files?: SaidFile[] }
+export const filesOf = (refs?: readonly string[]) => refs?.length ? { files: refs.map(ref => ({ name: ref.split('/').at(-1)!, ref })) } : {}
 export type Found = Said & { n: number }
 const MOST_FOUND = 50
 export function findSaid(lines: readonly Said[], query: string): Found[] {
@@ -24,7 +26,7 @@ export function findSaid(lines: readonly Said[], query: string): Found[] {
 const AROUND = 6
 const LATEST = 20
 const stamp = (at: number) => new Date(at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
-const shown = (l: Found, most: number) => `#${l.n} [${stamp(l.at)}] ${l.by === 'you' ? 'owner' : l.by}: ${l.text.length > most ? `${l.text.slice(0, most)} (${l.text.length - most} more characters)` : l.text}`
+const shown = (l: Found, most: number) => `#${l.n} [${stamp(l.at)}] ${l.by === 'you' ? 'owner' : l.by}: ${l.files?.length ? `(sent ${l.files.map(f => f.ref ? `files/${f.ref}` : f.name).join(', ')}) ` : ''}${l.text.length > most ? `${l.text.slice(0, most)} (${l.text.length - most} more characters)` : l.text}`
 export function searchText(lines: readonly Said[], a: { query?: string; around?: number }): string {
   const all = lines.map((l, n) => ({ ...l, n }))
   if (a.around !== undefined) return all.slice(Math.max(0, a.around - AROUND), a.around + AROUND + 1).map(l => shown(l, 3000)).join('\n\n') || 'refused: no such line'

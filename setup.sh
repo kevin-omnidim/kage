@@ -90,7 +90,8 @@ Bots|bot add|<name> <what it is for>|Make a bot: one chat that never ends, its o
 Bots|bot chat|<name or #room>|Talk to a bot, or to a group of them, in this terminal. The bot keeps working when you close it|kage bot chat scout
 Bots|bot view|<name or #room> [--since rev] [--last n]|The chat as JSON for a graphical client: the last 80 messages (or n), what the bot does now and an open card. With --since it waits up to 6 s for a change|kage bot view scout
 Bots|bot find|<name or #room> <words>|Search the whole chat, from its first day: the messages that hold all of these words, newest first, as JSON|kage bot find scout pricing page
-Bots|bot say|<name or #room> <text>|Send one message to a bot or a group chat, and return at once|kage bot say scout What changed today?
+Bots|bot attach|<name or #room> <path or --clipboard> [more paths]|Copy files, or the picture in the clipboard, to where the bot can read them. Prints a ref for each, for bot say|kage bot attach scout ~/Desktop/page.png
+Bots|bot say|<name or #room> [--file ref] <text>|Send one message to a bot or a group chat, with up to 10 attached files, and return at once|kage bot say scout What changed today?
 Bots|bot answer|<card> <yes or no>|Answer one approval card, by the id that kage bot view shows|kage bot answer c12 yes
 Bots|bot cut|<name>|Stop what a bot is doing now. Its chat stays|kage bot cut scout
 Bots|bot tune|<name> [--model m] [--effort e]|Set the model (fable, opus, sonnet, haiku) or the thinking effort (low, medium, high, xhigh, max) of a bot, or none for the default. It applies from its next step|kage bot tune scout --model opus --effort high
@@ -467,7 +468,7 @@ case "${1:-}" in
   bot) case "${2:-}" in
       list|add|room) node src/cli/bot.ts "${@:2}" ;;
       chat) node src/cli/bot-chat.ts "${@:3}" ;;
-      view|find|say|answer|cut|tune) node src/cli/bot-view.ts "${@:2}" ;;
+      view|find|attach|say|answer|cut|tune) node src/cli/bot-view.ts "${@:2}" ;;
       *) verbs bot ;;
     esac ;;
   relay) node src/cli/relay.ts "${@:2}" ;;

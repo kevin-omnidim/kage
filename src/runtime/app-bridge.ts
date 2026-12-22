@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -11,6 +11,7 @@ import { readBody } from '../connectors/webhook.ts'
 import { appEvents } from './app-events.ts'
 import { askSocket, HUB_GONE } from './hub-client.ts'
 import { appToken, readToken, sameSecret } from './owner-key.ts'
+import { uniqueName, uploadName } from './saved-files.ts'
 
 type Bridge = { port: number; sock: string; ownerKey: string; dist: string; files: string; now?: () => number; onStop?: () => void; eventsEveryMs?: number }
 
@@ -133,24 +134,9 @@ async function oauthCallback(o: { sock: string; ownerKey: string }, res: ServerR
 
 type Owner = { json: Json; sock: string; ownerKey: string; signedIn: (req: IncomingMessage) => boolean; redirect: () => string; files: string }
 
-function uploadName(header: string | undefined): string {
-  let raw = header ?? ''
-  try { raw = decodeURIComponent(raw) } catch { raw = header ?? '' }
-  const base = raw.split(/[\\/]/).at(-1) ?? ''
-  const clean = base.replace(/[^\w.-]/g, '_').replace(/^\.+/, '_').slice(0, 120)
-  return clean && clean !== '_' ? clean : 'file'
-}
-
 function uploadType(header: string | undefined): string {
   const type = (header ?? '').split(';')[0]!.trim().slice(0, 100)
   return /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream'
-}
-
-function uniqueName(dir: string, name: string): string {
-  const dot = name.lastIndexOf('.'), stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : ''
-  let candidate = name
-  for (let n = 2; existsSync(join(dir, candidate)); n++) candidate = `${stem}-${n}${ext}`
-  return candidate
 }
 
 function asOwner({ json, sock, ownerKey, signedIn, redirect, files }: Owner) {

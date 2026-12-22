@@ -21,7 +21,8 @@ function hub() {
   const make = () => hubBots({
     dir, project: '/p', memory: '/kage-memory', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
     deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
-    say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } },
+    attached: files => `[saved ${files.join(' ')}]`,
+    say: (key, text, files) => { said.push(`${key} ${text}${files?.length ? ` + ${files.join(' ')}` : ''}`); return { ok: true } },
     tune: (key, pick) => { said.push(`tune ${key} ${JSON.stringify(pick)}`) },
     stop: key => { said.push(`stop ${key}`); return 'Stopped.' }, chat: (_key, at) => {
       const to = at && 'before' in at ? at.before : talk.entries.length, from = at && 'after' in at ? at.after ?? 0 : Math.max(0, to - talk.page)
@@ -276,4 +277,17 @@ test('a room keeps every line too, past what the hub holds for its turns', () =>
   assert.deepEqual([read().lines.map(l => l.by), read().total], [['you'], 1])
   assert.equal(read({ find: 'invoice' }).found.length, 1)
   assert.match(h.b.toolFor(roomKey('scout', 'launch'), () => [])!.search({ query: 'invoice' }), /^1 found/)
+})
+
+test('files go with a message to a bot and to every seat of a room, and the kept line names them', () => {
+  const h = hub(), files = ['bot-scout_/a.png']
+  h.b.command({ action: 'say', name: 'scout', text: 'look', files })
+  h.b.command({ action: 'say', name: 'scout', text: '', files })
+  assert.deepEqual(h.said, [`${botKey('scout')} look + bot-scout_/a.png`, `${botKey('scout')} Sharing files. + bot-scout_/a.png`])
+  assert.match((h.b.command({ action: 'say', name: 'scout', text: ' ', files: [] }) as { refused: string }).refused, /empty/)
+  h.b.command({ action: 'room', name: 'launch', members: ['scout', 'forge'] })
+  h.b.command({ action: 'say-room', name: 'launch', text: 'see this', files })
+  assert.match(h.sent.at(-1)!.task.content, /> see this\n> \[saved bot-scout_\/a\.png\]/)
+  const { lines } = h.b.command({ action: 'history', name: 'launch', room: true }) as { lines: object[] }
+  assert.deepEqual((lines[0] as { files: object[] }).files, [{ name: 'a.png', ref: 'bot-scout_/a.png' }])
 })

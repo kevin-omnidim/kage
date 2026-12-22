@@ -1,4 +1,4 @@
-type Line = { n: number; who: string; text: string; at: number }
+type Line = { n: number; who: string; text: string; at: number; files?: string[] }
 export type Room = { members: string[]; log: Line[]; next: number; seen: Record<string, number>; queue: string[]; round: number; turns: number; from: number; speaking?: string }
 
 const ROUNDS = 3
@@ -11,13 +11,13 @@ export const newRoom = (members: string[]): Room => ({ members, log: [], next: 1
 
 const called = (text: string, name: string) => new RegExp(`(?<![\\w-])@${name}(?![\\w-])`, 'i').test(text)
 
-function write(r: Room, who: string, text: string, at: number) {
-  r.log.push({ n: r.next++, who, text, at })
+function write(r: Room, who: string, text: string, at: number, files?: string[]) {
+  r.log.push({ n: r.next++, who, text, at, ...files?.length && { files } })
   r.log = r.log.slice(-KEEP)
 }
 
-export function ownerSays(r: Room, text: string, at: number) {
-  write(r, OWNER, text, at)
+export function ownerSays(r: Room, text: string, at: number, files?: string[]) {
+  write(r, OWNER, text, at, files)
   const named = r.members.filter(m => called(text, m))
   r.from = r.next - 1
   r.round = 1

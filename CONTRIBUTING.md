@@ -286,6 +286,7 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | `sdk-inbox.ts` | A session's input on the Agent SDK: the tasks waiting for its process, read as one stream. |
 | `tmux-panes.ts` | The other runner: a Claude Code pane per key. |
 | `herdr-panes.ts` | With `harness.herdrPanes`, wraps the runner so each running session also has a Herdr tab that follows it live. A bot's session has none: `botTab` opens its chat instead. |
+| `saved-files.ts` | Files the owner attaches: a safe and unused name, the copy into `files/<chat>/`, iPhone photos made readable, and the picture in the clipboard. |
 | `bot-log.ts` | The lasting record of each bot's chat and each room (`bots/<name>/chat.jsonl`, `bots/.rooms/<room>.jsonl`): what was said, added after each turn, and how far into the transcript that is. |
 | `bot-files.ts` | The bots folder on disk: one folder per bot (`<name>/bot.md` and `<name>/memory`) the notes they share (`shared.md`), and what the bar shows (`.bar.json`). |
 | `herdr-sessions.ts` | The owner's coding sessions in Herdr, through its `hc` command: list, read, and write a message that says it is from a bot. |

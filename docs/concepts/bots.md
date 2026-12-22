@@ -17,7 +17,7 @@ In a chat, Enter sends, also while the bot works: it reads the new message in th
 
 ## The list in Herdr
 
-The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. The chat is a second mod, `mods/bot-chat`: formatted messages, the step the bot waits for and for how long, Stop, and Yes and No for an approval card. The button beside the cross opens the same chat as a tab in the main window. Under the message box are the model and the thinking effort of the bot. They show what its last answer really ran on, read from the transcript, and a click opens a menu to change them. Enter sends, Shift+Enter starts a new line, and text you did not send is kept for the next time you open it. It runs on `kage bot view`, `say`, `answer` and `cut`, which act as the owner, so a session's shell is refused them. A closed chat has no terminal, so an answer that comes later shows as news.
+The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. The chat is a second mod, `mods/bot-chat`: formatted messages, the step the bot waits for and for how long, Stop, and Yes and No for an approval card. The button beside the cross opens the same chat as a tab in the main window. Under the message box are the model and the thinking effort of the bot. They show what its last answer really ran on, read from the transcript, and a click opens a menu to change them. Enter sends, Shift+Enter starts a new line, and text you did not send is kept for the next time you open it. It runs on `kage bot view`, `find`, `attach`, `say`, `answer` and `cut`, which act as the owner, so a session's shell is refused them. A closed chat has no terminal, so an answer that comes later shows as news.
 
 ## Its files
 
@@ -64,6 +64,12 @@ A lesson is a dated line under `## Taught` in the bot's file, and applies when i
 
 Pick them in the chat window, tell the bot in words ("use opus max"), or run `kage bot tune scout --model opus --effort high`. `none` goes back to the default. The pick is kept in the bot's file, applies from its next step, and holds in its rooms too. A room shows what each of its bots runs on.
 
+## Pictures and files
+
+In the chat window, drop files anywhere, press Cmd+V for a picture you copied, or click the paperclip. They wait above the message box until you send, and the cross takes one away. Up to 10 files of 25 MB each go with one message, also with no text, and in a room every bot gets them. iPhone photos (HEIC) become JPEG, because the model cannot read HEIC.
+
+A file is copied to `~/.config/kage/files/bot-<name>_/` (`room-<name>_/` for a room) when you attach it, so the original may move. The bot gets its path and opens it. Copies are not deleted by themselves. Herdr draws pictures only from its own folder, so `~/.config/herdr-app/kage-files` is a link to `~/.config/kage/files`: without it the previews are blank. From a terminal: `kage bot attach scout page.png` prints a ref, and `kage bot say scout --file <ref> What is wrong here?` sends it.
+
 ## Old messages and search
 
 The chat window opens on the last 80 messages. "Show earlier messages" at the top loads more, back to the first day. The magnifier in the header, or Cmd+F, searches the whole chat: type words, and a click on a result opens the chat at that message. In a terminal: `kage bot find scout pricing page`. A line matches when it holds all of the words, in any order.
@@ -96,3 +102,4 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-22: teaching is a line in the bot's own file, not a message, so it outlives the chat.
 - 2026-12-22: the chat shows the model of the last answer, not of the setting, because a setting can name a family (`opus`) and a default can change under it. Two separate small controls in the message box, model and effort, follow Hermes desktop, and the menu rows with one line of help follow Grok and Claude.
 - 2026-12-22: each chat has its own record, apart from Claude Code's transcript. The window read the last 1 MB of the transcript, and one screenshot in it hid all older messages; after a sum-up the bot had to look for the owner's words between megabytes of tool output. Search is plain words over that file, with no index: a year of chat is a few megabytes.
+- 2026-12-22: an attached file is copied at once, not linked, because a dragged screenshot is a temporary file. The bot gets a path and not the picture itself, the same as a file in Slack, so it opens only what it needs.

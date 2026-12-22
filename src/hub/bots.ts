@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type { ChatCursor, ChatEntry } from '../core/app-contract.ts'
 import { newRoom, ownerSays, giveTurn, spoke, type Room } from '../core/bot-rooms.ts'
-import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, searchText, sendRefusal, findSaid, type Mail, type Mind } from '../core/bots.ts'
+import { BOT_NAME, botKey, filesOf, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, searchText, sendRefusal, findSaid, type Mail, type Mind } from '../core/bots.ts'
 import { chatView } from '../core/bot-screen.ts'
 import type { Ran } from '../core/chat.ts'
+import { MAX_FILES } from '../core/slack-files.ts'
 import type { Conversation, Lane } from '../core/conversations.ts'
 import type { Delivery } from '../core/sessions.ts'
 import type { Task } from '../core/task.ts'
@@ -21,14 +22,15 @@ type Options = {
   paused: () => boolean
   cardOpen: (key: string) => boolean
   deliver: (c: Conversation, task: Task, place: string, lane: Lane) => Delivery
-  say: (key: string, text: string) => { ok: true } | { refused: string }
+  attached: (files: string[]) => string
+  say: (key: string, text: string, files?: string[]) => { ok: true } | { refused: string }
   stop: (key: string) => string
   tune: (key: string, pick: Mind) => void
   chat: (key: string, at?: ChatCursor) => Page
 }
 type Page = { entries: ChatEntry[]; session: string; next: number; from: number; ran?: Ran }
 export type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; grown: Map<string, string>; filling: Map<string, Page>; last: Map<string, { chain: string; hops: number }> }
-type Asked = { action?: unknown; model?: unknown; effort?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown; room?: unknown; last?: unknown; find?: unknown }
+type Asked = { action?: unknown; model?: unknown; effort?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown; room?: unknown; last?: unknown; find?: unknown; files?: unknown }
 
 const WATCHED = 15_000
 const TRIES = 3
@@ -50,7 +52,7 @@ function watch(b: Bots, chat: string) {
 }
 
 function keepRoom(b: Bots, name: string) {
-  keepLines(roomFile(b.o.dir, name), (b.state.rooms[name]?.log ?? []).map(l => ({ by: l.who === 'owner' ? 'you' : l.who, text: l.text, at: l.at })))
+  keepLines(roomFile(b.o.dir, name), (b.state.rooms[name]?.log ?? []).map(l => ({ by: l.who === 'owner' ? 'you' : l.who, text: l.text, at: l.at, ...filesOf(l.files) })))
 }
 
 function firstRead(b: Bots, key: string): Page | undefined {
@@ -84,6 +86,7 @@ export function wholeChat(b: Bots, bot: string) {
 }
 
 const PAGE = 80
+const ONLY_FILES = 'Sharing files.'
 function history(b: Bots, name: string, m: Asked): object {
   if (!BOT_NAME.test(name)) return { refused: 'a name is a short lowercase word' }
   if (m.room === true) keepRoom(b, name)
@@ -126,7 +129,7 @@ const failed = (m: Mail, why: string) => m.kind === 'room' ? '' : `(${m.to} gave
 function askRooms(b: Bots) {
   for (const [name, r] of Object.entries(b.state.rooms)) {
     const turn = giveTurn(r)
-    if (turn) b.state.mail.push({ id: randomUUID(), kind: 'room', from: name, fromKey: '', to: turn.bot, toKey: roomKey(turn.bot, name), text: roomLines(turn.lines), hops: 1, chain: `room-${name}` })
+    if (turn) b.state.mail.push({ id: randomUUID(), kind: 'room', from: name, fromKey: '', to: turn.bot, toKey: roomKey(turn.bot, name), text: roomLines(turn.lines.map(l => l.files ? { ...l, text: `${l.text}\n${b.o.attached(l.files)}` } : l)), hops: 1, chain: `room-${name}` })
   }
 }
 
@@ -209,10 +212,11 @@ function command(b: Bots, m: Asked): object {
   if (m.action === 'room') return openRoom(b, name, Array.isArray(m.members) ? m.members.filter(x => typeof x === 'string') : [])
   if (m.action === 'read' && room) watch(b, `#${name}`)
   if (m.action === 'read') return room ? { lines: room.log.filter(l => l.n > (typeof m.after === 'number' ? m.after : 0)), members: room.members, ...room.speaking && { speaking: room.speaking } } : { refused: `no room named "${name}"` }
-  if (!text) return { refused: 'empty message' }
+  const files = Array.isArray(m.files) ? m.files.filter(x => typeof x === 'string').slice(0, MAX_FILES) : []
+  if (!text && !files.length) return { refused: 'empty message' }
   if (m.action === 'say-room') {
     if (!room) return { refused: `no room named "${name}"` }
-    ownerSays(room, text, now)
+    ownerSays(room, text || ONLY_FILES, now, files)
     save(b)
     pump(b, now)
     return { ok: true }
@@ -220,7 +224,7 @@ function command(b: Bots, m: Asked): object {
   if (m.action !== 'say') return { refused: 'use list, say, room, say-room or read' }
   if (!readBots(b.o.dir).bots.some(x => x.name === name)) return { refused: `no bot named "${name}"` }
   sync(b, now)
-  return b.o.say(botKey(name), text)
+  return b.o.say(botKey(name), text || ONLY_FILES, files)
 }
 
 export function hubBots(o: Options) {

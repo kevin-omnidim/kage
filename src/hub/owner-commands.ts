@@ -29,9 +29,9 @@ type Options = {
 
 const TYPES: Record<string, string> = { txt: 'text/plain', md: 'text/markdown', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', json: 'application/json', csv: 'text/csv' }
 
-function attachedBlock(o: Options, files: string[] | undefined): string {
-  if (!o.dir || !files?.length) return ''
-  const root = join(o.dir, 'files')
+export function attachedBlock(home: string | undefined, files: string[] | undefined): string {
+  if (!home || !files?.length) return ''
+  const root = join(home, 'files')
   let realRoot = ''
   try { realRoot = realpathSync(root) } catch { return '' }
   const saved: Saved[] = [], skipped: string[] = []
@@ -106,7 +106,7 @@ function tell(o: Options, key: string, text: string, where: TypedIn, files?: str
   if (connector !== 'slack' && connector !== 'mac') return { refused: 'tell works on Slack threads and Mac chats only for now' }
   const paused = lostWhilePaused(o)
   if (paused) return paused
-  const block = attachedBlock(o, files)
+  const block = attachedBlock(o.dir, files)
   const said = `${text.trim() || 'Sharing files for this thread.'}${block ? `\n${block}` : ''}`
   if (where === 'app' && connector === 'slack' && key !== MAIN_CHAT) {
     if (!thread) return { refused: 'this conversation has no Slack thread' }
