@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { BOT_NAME, botFile, parseBot, type Bot } from '../core/bots.ts'
 
 export const botsDir = (dir: string) => `${dir}/bots`
@@ -15,6 +15,13 @@ export function readBots(dir: string): { bots: Bot[]; errors: string[] } {
     else bots.push(b)
   }
   return { bots, errors }
+}
+
+export function writeBar(dir: string, text: string) {
+  const file = `${botsDir(dir)}/.bar.json`
+  mkdirSync(botsDir(dir), { recursive: true, mode: 0o700 })
+  writeFileSync(`${file}.new`, text, { mode: 0o600 })
+  renameSync(`${file}.new`, file)
 }
 
 export function addBot(dir: string, name: string, about: string): string {

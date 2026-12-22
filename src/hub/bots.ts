@@ -4,11 +4,11 @@ import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mail
 import type { Conversation, Lane } from '../core/conversations.ts'
 import type { Delivery } from '../core/sessions.ts'
 import type { Task } from '../core/task.ts'
-import { botsDir, readBots, readShared, sharedFile } from '../runtime/bot-files.ts'
+import { botsDir, readBots, readShared, sharedFile, writeBar } from '../runtime/bot-files.ts'
 import { log } from '../runtime/log.ts'
 import type { Store } from '../runtime/store.ts'
 
-type State = { mail: Mail[]; rooms: Record<string, Room> }
+type State = { mail: Mail[]; rooms: Record<string, Room>; news?: Record<string, string> }
 type Options = {
   dir: string; project: string
   store: Pick<Store, 'load' | 'save' | 'schedules' | 'addSchedule' | 'removeSchedule' | 'seen' | 'trust' | 'setTrust'>
@@ -17,9 +17,8 @@ type Options = {
   cardOpen: (key: string) => boolean
   deliver: (c: Conversation, task: Task, place: string, lane: Lane) => Delivery
   say: (key: string, text: string) => { ok: true } | { refused: string }
-  show: (bot: string) => void
 }
-type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; last: Map<string, { chain: string; hops: number }> }
+type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; last: Map<string, { chain: string; hops: number }> }
 type Asked = { action?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown }
 
 const WATCHED = 15_000
@@ -27,9 +26,31 @@ const TRIES = 3
 const beatId = (bot: string) => `beat-${bot}`
 const save = (b: Bots) => b.o.store.save('bots', b.state)
 
+function news(b: Bots, chat: string, text: string) {
+  if (Date.now() - (b.watched.get(chat) ?? 0) > WATCHED) b.state.news = { ...b.state.news, [chat]: text.replace(/\s+/g, ' ').trim().slice(0, 140) }
+}
+function watch(b: Bots, chat: string) {
+  b.watched.set(chat, Date.now())
+  if (b.state.news?.[chat] === undefined) return
+  delete b.state.news[chat]
+  save(b)
+}
+
+function drawBar(b: Bots) {
+  const { cardOpen, ready, dir } = b.o, fresh = b.state.news ?? {}
+  const state = (key: string) => cardOpen(key) ? 'waiting' : ready(key) === 'busy' ? 'working' : 'idle'
+  const bar = JSON.stringify({
+    bots: readBots(dir).bots.map(x => ({ name: x.name, about: x.about, state: state(botKey(x.name)), news: fresh[botKey(x.name)] })),
+    rooms: Object.entries(b.state.rooms).map(([name, r]) => ({ name, members: r.members, state: r.members.some(m => cardOpen(roomKey(m, name))) ? 'waiting' : r.speaking ? 'working' : 'idle', speaking: r.speaking, news: fresh[`#${name}`] })),
+  })
+  if (bar === b.bar) return
+  writeBar(dir, bar)
+  b.bar = bar
+}
+
 function answer(b: Bots, m: Mail, text: string, now: number) {
   b.state.mail = b.state.mail.filter(x => x.id !== m.id)
-  if (m.kind === 'room') { const r = b.state.rooms[m.from]; if (r) spoke(r, m.to, text, now) }
+  if (m.kind === 'room') { const r = b.state.rooms[m.from]; if (r) { spoke(r, m.to, text, now); if (r.log.at(-1)?.who === m.to && text.trim()) news(b, `#${m.from}`, `${m.to}: ${text}`) } }
   if (m.kind === 'ask') b.state.mail.push({ id: randomUUID(), kind: 'answer', from: m.to, fromKey: m.toKey, to: m.from, toKey: m.fromKey, text, hops: m.hops, chain: m.chain })
 }
 
@@ -112,6 +133,7 @@ function command(b: Bots, m: Asked): object {
   const now = Date.now(), room = Object.hasOwn(b.state.rooms, name) ? b.state.rooms[name] : undefined
   if (m.action === 'list') return { ...readBots(b.o.dir), rooms: Object.entries(b.state.rooms).map(([n, r]) => ({ name: n, members: r.members })) }
   if (m.action === 'room') return openRoom(b, name, Array.isArray(m.members) ? m.members.filter(x => typeof x === 'string') : [])
+  if (m.action === 'read' && room) watch(b, `#${name}`)
   if (m.action === 'read') return room ? { lines: room.log.filter(l => l.n > (typeof m.after === 'number' ? m.after : 0)), members: room.members, ...room.speaking && { speaking: room.speaking } } : { refused: `no room named "${name}"` }
   if (!text) return { refused: 'empty message' }
   if (m.action === 'say-room') {
@@ -134,9 +156,9 @@ export function hubBots(o: Options) {
   return {
     pump: (now: number) => pump(b, now),
     sync: (now: number) => sync(b, now),
-    jobs: [{ name: 'bots', every: 60_000, run: (now: number) => sync(b, now) }, { name: 'bot messages', every: 10_000, run: (now: number) => pump(b, now) }],
+    jobs: [{ name: 'bots', every: 60_000, run: (now: number) => sync(b, now) }, { name: 'bot messages', every: 10_000, run: (now: number) => pump(b, now) }, { name: 'bot bar', every: 1000, run: () => drawBar(b) }],
     command: (m: object) => command(b, m),
-    watched: <A, R>(read: (key: string, at?: A) => R) => (key: string, at?: A): R => { b.watched.set(key, Date.now()); return read(key, at) },
+    watched: <A, R>(read: (key: string, at?: A) => R) => (key: string, at?: A): R => { if (botOf(key)) watch(b, key); return read(key, at) },
     memoryOf: (key: string) => { const at = botOf(key); return at && `${botsDir(o.dir)}/${at.bot}/memory` },
     promptOf(key: string, session: string): string | undefined {
       const at = botOf(key), { bots } = readBots(o.dir), bot = bots.find(x => x.name === at?.bot)
@@ -150,9 +172,8 @@ export function hubBots(o: Options) {
       if (handed) b.last.set(key, handed); else if (tasks.length) b.last.delete(key)
       const mail = b.state.mail.filter(m => tasks.some(t => t.handoff?.message === m.id))
       if (text.trim()) for (const m of mail) answer(b, m, text, now)
+      if (!mail.some(m => m.kind === 'ask') && !at.room && text.trim() && !isSilent(text)) news(b, key, text)
       save(b)
-      const unasked = tasks.every(t => t.scheduled || t.handoff) && !mail.some(m => m.kind === 'ask')
-      if (unasked && !at.room && text.trim() && !isSilent(text) && now - (b.watched.get(key) ?? 0) > WATCHED) o.show(at.bot)
     },
     settle(tasks: Task[], limited?: true) {
       for (const t of tasks) {

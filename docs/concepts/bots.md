@@ -15,6 +15,10 @@ A bot is a teammate you talk to in one chat that never ends. It has its own char
 
 In a chat, Enter sends, also while the bot works: it reads the new message in the same turn. `/stop` cuts what it is doing. `yes` or `no` answers an open approval card, which is also in your Slack DM. In a room, `@name` asks one bot, and a line with no name asks all of them.
 
+## The bar in Herdr
+
+The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and draws one face per bot across the top of the window. A click opens the chat over your work, and a second click closes it. A closed chat has no terminal, so an answer that comes later shows as news.
+
 ## Its files
 
 Everything is in `~/.config/kage/bots/`. Edit a file and the bot follows it: the wake times within a minute, the character when its session next starts (after about 30 idle minutes).
@@ -32,7 +36,7 @@ To remove a bot, delete its folder. Its heartbeat goes within a minute.
 - **One session.** At `harness.compactTokens` (200,000) the chat is summed up and goes on. The full transcript stays on disk, and the bot is told where, so it can look up what the summary dropped. Claude Code deletes transcripts that nobody touched for 30 days, and then the bot keeps only its memory.
 - **Heartbeat.** It looks at open work and writes to you only when there is news. An empty wake shows nothing. Each wake is a model turn over the whole chat, so three a day is the default. `jobs.dailyUsd` caps all scheduled runs together.
 - **Reminders and checks.** Ask for one in the chat. The run comes back to the same chat.
-- **News while nobody watches.** With `harness.herdrPanes`, Kage opens the chat in the Herdr space "Bots".
+- **News while nobody watches.** The bot gets a mark in the bar until you open its chat. The mark survives a restart.
 
 ## Between bots
 
@@ -50,6 +54,7 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 
 ## Decisions
 
+- 2026-12-22: bots show in a bar, not in a Herdr space of their own. The owner wants them one click away from any work, the way Grok Bot shows a roster of faces with their state. The hub no longer opens tabs for bots.
 - 2026-12-22: the design follows Hermes's bot chats: one session per bot, fire-and-forget messages, 4 hops, rooms with 3 rounds and 10 turns. See [ADR 0032](../adr/0032-a-bot-is-one-chat-that-never-ends.md).
 - 2026-12-22: rooms stay short and `(pass)` is allowed, because agents in long debates drop right answers to agree with each other ([Talk Isn't Always Cheap](https://arxiv.org/abs/2509.05396)).
 - 2026-12-22: a message must carry its own context, because agents do not ask for what only another one knows ([hidden-profile study](https://arxiv.org/abs/2505.11556)), and passing raw history passes on its drift ([Inherited Goal Drift](https://arxiv.org/abs/2603.03258)).

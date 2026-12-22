@@ -76,7 +76,7 @@ import { ownerClaude } from '../runtime/owner-claude.ts'
 import { readClaudeLogin } from '../runtime/claude-login.ts'
 import { EVENT_DAYS } from '../core/events.ts'
 import { claudeProject, tmuxPanes } from '../runtime/tmux-panes.ts'
-import { botTab, herdrCommand, herdrPanes } from '../runtime/herdr-panes.ts'
+import { herdrCommand, herdrPanes } from '../runtime/herdr-panes.ts'
 import { readCommand } from '../runtime/kagelets/manager.ts'
 import { kageletDeliver } from '../runtime/kagelets/notes.ts'
 import { rotate } from '../runtime/hub-log.ts'
@@ -242,7 +242,7 @@ const sdkLib = harness.runtime === 'tmux' ? undefined : await loadSdk()
 const kag = hubKagelets({ dir: DIR, kl, mem: MEM, store, ledgers, runs, title: Title, notify: text => void owner.say(text), hasSdk: () => !!sdk,
   runNow: (id, now, lead) => schedules.runNow(id, now, lead), toSession: (key, task) => toSession(key, task), lanes: { busy: key => d.ready(key) === 'busy', last: key => runner.lastActivity(key), cut: key => void d.endThread(key, true) },
   idle: key => !isClosed(key) && d.ready(key) === 'ready' && d.startsNow(key, Date.now()), paused: now => limits.paused(now)?.until, tripwires: () => config.tripwires, readRoutes: () => config.dbRead?.routes ?? {}, openHome: homeThread({ title: Title, bot, user, ids: slack.ids }) })
-const bots = hubBots({ dir: DIR, project: PROJECT, store, ready: key => d.ready(key), paused: () => !!limits.paused(), cardOpen: key => deferred.pending(key, Date.now()), deliver, say: (key, text) => commands.tell(key, text, 'terminal'), show: botTab({ on: config.harness?.herdrPanes, herdr: herdrCommand(), kage: `${CODE}/setup.sh` }) })
+const bots = hubBots({ dir: DIR, project: PROJECT, store, ready: key => d.ready(key), paused: () => !!limits.paused(), cardOpen: key => deferred.pending(key, Date.now()), deliver, say: (key, text) => commands.tell(key, text, 'terminal') })
 const sessionOptions = (claude: string) => sdkSessionOptions({ code: CODE, ownMemory: MEM.own, pluginsOff: harness.pluginsOff, claude })
 const needs = needsWatch({ store, placeOf, notify: t => owner.say(t), probesOn: () => tripwireCfg(config.tripwires ?? {}).on, ...sdkLib && { look: sdkLook(sdkLib.lib.query as Parameters<typeof sdkLook>[0], sessionOptions(sdkLib.claude)) } })
 const reporter = config.report?.enabled !== false ? issueReporter({ code: CODE, repo: config.report?.repo ?? undefined, version: () => VERSION, perDay: config.report?.perDay ?? 3, names: slack.knownNames, redact: config.report?.redact }) : undefined

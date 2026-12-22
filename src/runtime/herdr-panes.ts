@@ -24,9 +24,6 @@ async function openTab(herdr: Herdr, spaceName: string, label: string, command: 
   return s ? herdr('do', 'tab.new', '--name', label, '--space', s, '--folder', home, '--argv', argv, '--focus', 'false')
     : herdr('do', 'space.new', '--name', spaceName, '--folder', home, '--tab', label, '--argv', argv, '--focus', 'false')
 }
-export const botTab = (o: Pick<Options, 'on' | 'herdr' | 'kage'>) => (bot: string) => {
-  if (o.on) void openTab(herdrCall(o.herdr), 'Bots', bot, [o.kage, 'bot', 'chat', bot]).catch((e: Error) => log('herdr bot tab failed:', e.message.split('\n')[0]))
-}
 
 export function herdrPanes<M>(runner: Runner<M>, o: Options): Runner<M> {
   if (!o.on) return runner

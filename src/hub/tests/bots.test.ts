@@ -14,16 +14,16 @@ function hub() {
   const dir = mkdtempSync(join(tmpdir(), 'bots-')), store = openStore(join(dir, 'k.db'))
   addBot(dir, 'scout', 'Finds things')
   addBot(dir, 'forge', 'Writes code')
-  const sent: { key: string; task: Task }[] = [], shown: string[] = [], said: string[] = []
+  const sent: { key: string; task: Task }[] = [], said: string[] = []
   const now = { paused: false, card: false, busy: new Set<string>() }
   const make = () => hubBots({
     dir, project: '/p', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
     deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
-    say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } }, show: bot => shown.push(bot),
+    say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } },
   })
   const b = make()
   const finish = (bots: ReturnType<typeof hubBots>, text: string) => { const { key, task } = sent.at(-1)!; now.busy.delete(key); bots.answered(key, [task], text); bots.settle([task]) }
-  return { dir, store, sent, shown, said, now, make, b, finish: (text: string, bots = b) => finish(bots, text) }
+  return { dir, store, sent, said, bar: (bots = b) => { bots.jobs.find(j => j.name === 'bot bar')!.run(1); return JSON.parse(readFileSync(join(dir, 'bots/.bar.json'), 'utf8')) as { bots: { name: string; state: string; news?: string }[]; rooms: { name: string; state: string; news?: string }[] } }, now, make, b, finish: (text: string, bots = b) => finish(bots, text) }
 }
 
 test('a message goes out when the other bot is free, and its final text comes back as an answer that ends the exchange', () => {
@@ -37,12 +37,12 @@ test('a message goes out when the other bot is free, and its final text comes ba
   assert.equal(h.sent[0]!.key, botKey('forge'))
   assert.match(h.sent[0]!.task.content, /^Message from the bot scout\. The owner did not write this\.\n> fix it/)
   h.finish('fixed')
-  assert.deepEqual(h.shown, [])
+  assert.equal(h.bar().bots.find(x => x.name === 'forge')!.news, undefined)
   h.b.pump(3)
   assert.equal(h.sent[1]!.key, botKey('scout'))
   assert.match(h.sent[1]!.task.content, /> fixed/)
   h.finish('Forge fixed it')
-  assert.deepEqual(h.shown, ['scout'])
+  assert.equal(h.bar().bots.find(x => x.name === 'scout')!.news, 'Forge fixed it')
   h.b.pump(4)
   assert.equal(h.sent.length, 2)
 })
@@ -154,13 +154,29 @@ test('a heartbeat follows the bot file, and goes when the bot does', () => {
   assert.equal(beat(), undefined)
 })
 
-test('a heartbeat with news opens the chat, a silent one or a watched one does not', () => {
-  const h = hub(), key = botKey('forge'), run = [{ scheduled: true, meta: { thread_ts: 'bot-forge' } } as Task]
+test('the bar shows who works, who waits for a yes, and news nobody has read, also after a restart', () => {
+  const h = hub(), key = botKey('forge'), forge = (b = h.b) => h.bar(b).bots.find(x => x.name === 'forge')!, run = [{ scheduled: true, meta: { thread_ts: 'bot-forge' } } as Task]
   h.b.answered(key, run, '[SILENT]')
-  h.b.answered(key, run, 'The build broke')
-  h.b.watched(() => 'page')(key)
-  h.b.answered(key, run, 'And again')
-  assert.deepEqual(h.shown, ['forge'])
+  assert.deepEqual([forge().state, forge().news], ['idle', undefined])
+  h.b.answered(key, run, 'The build\nbroke')
+  const b = h.make()
+  assert.equal(forge(b).news, 'The build broke')
+  b.watched(() => 'page')(key)
+  b.answered(key, run, 'And again')
+  assert.equal(forge(b).news, undefined)
+  h.now.busy.add(key)
+  assert.equal(forge(b).state, 'working')
+  h.now.card = true
+  assert.equal(forge(b).state, 'waiting')
+  h.now.card = false
+  h.now.busy.clear()
+  b.command({ action: 'room', name: 'launch', members: ['scout', 'forge'] })
+  b.command({ action: 'say-room', name: 'launch', text: '@forge plan?' })
+  assert.equal(h.bar(b).rooms[0]!.state, 'working')
+  h.finish('Ship it', b)
+  assert.equal(h.bar(b).rooms[0]!.news, 'forge: Ship it')
+  b.command({ action: 'read', name: 'launch' })
+  assert.equal(h.bar(b).rooms[0]!.news, undefined)
 })
 
 test('the prompt names the bot, its peers, the shared notes and where its history is', () => {
