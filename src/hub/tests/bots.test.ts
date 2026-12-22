@@ -17,7 +17,7 @@ function hub() {
   const sent: { key: string; task: Task }[] = [], said: string[] = []
   const now = { paused: false, card: false, busy: new Set<string>() }
   const make = () => hubBots({
-    dir, project: '/p', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
+    dir, project: '/p', memory: '/kage-memory', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
     deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
     say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } },
   })
@@ -186,4 +186,8 @@ test('the prompt names the bot, its peers, the shared notes and where its histor
   for (const part of ['You are forge', '- scout: Finds things', 'Launch is Friday', '/p/sess.jsonl']) assert.ok(p.includes(part), part)
   assert.equal(h.b.promptOf('dm', 'sess'), undefined)
   assert.equal(h.b.memoryOf(botKey('forge')), `${h.dir}/bots/forge/memory`)
+  assert.ok(p.includes(`${h.dir}/bots/forge/memory`))
+  writeFileSync(`${h.dir}/bots/forge/bot.md`, '---\nabout: x\nmemory: kage\n---\nHi')
+  assert.equal(h.b.memoryOf(botKey('forge')), '/kage-memory')
+  assert.match(h.b.promptOf(botKey('forge'), 'sess')!, /share one memory with Kage.*\/kage-memory/)
 })

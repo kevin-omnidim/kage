@@ -10,7 +10,7 @@ import type { Store } from '../runtime/store.ts'
 
 type State = { mail: Mail[]; rooms: Record<string, Room>; news?: Record<string, string> }
 type Options = {
-  dir: string; project: string
+  dir: string; project: string; memory: string
   store: Pick<Store, 'load' | 'save' | 'schedules' | 'addSchedule' | 'removeSchedule' | 'seen' | 'trust' | 'setTrust'>
   ready: (key: string) => 'ready' | 'busy' | 'blocked'
   paused: () => boolean
@@ -23,6 +23,7 @@ type Asked = { action?: unknown; name?: unknown; text?: unknown; members?: unkno
 
 const WATCHED = 15_000
 const TRIES = 3
+const memoryDir = (o: Options, bot: string) => readBots(o.dir).bots.find(x => x.name === bot)?.kageMemory ? o.memory : `${botsDir(o.dir)}/${bot}/memory`
 const beatId = (bot: string) => `beat-${bot}`
 const save = (b: Bots) => b.o.store.save('bots', b.state)
 
@@ -159,10 +160,10 @@ export function hubBots(o: Options) {
     jobs: [{ name: 'bots', every: 60_000, run: (now: number) => sync(b, now) }, { name: 'bot messages', every: 10_000, run: (now: number) => pump(b, now) }, { name: 'bot bar', every: 1000, run: () => drawBar(b) }],
     command: (m: object) => command(b, m),
     watched: <A, R>(read: (key: string, at?: A) => R) => (key: string, at?: A): R => { if (botOf(key)) watch(b, key); return read(key, at) },
-    memoryOf: (key: string) => { const at = botOf(key); return at && `${botsDir(o.dir)}/${at.bot}/memory` },
+    memoryOf: (key: string) => { const at = botOf(key); return at && memoryDir(o, at.bot) },
     promptOf(key: string, session: string): string | undefined {
       const at = botOf(key), { bots } = readBots(o.dir), bot = bots.find(x => x.name === at?.bot)
-      return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), folder: `${botsDir(o.dir)}/${bot.name}`, sharedFile: sharedFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })
+      return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), memory: memoryDir(o, bot.name), sharedFile: sharedFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })
     },
     toolFor: (key: string, turn: () => Task[]) => { const at = botOf(key); return at && { name: at.bot, send: (to: string, text: string) => send(b, key, turn(), to, text) } },
     answered(key: string, tasks: Task[], text: string) {

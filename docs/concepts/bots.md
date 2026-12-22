@@ -25,7 +25,7 @@ Everything is in `~/.config/kage/bots/`. Edit a file and the bot follows it: the
 
 | File | Holds |
 |---|---|
-| `<name>/bot.md` | `about` (one line, which the other bots see), `heartbeat` (a cron line in local time; leave it out for a bot that never wakes by itself), and below them its character |
+| `<name>/bot.md` | `about` (one line, which the other bots see), `heartbeat` (a cron line in local time; leave it out for a bot that never wakes by itself), `memory: kage` (use Kage's own memory folder, not one of its own), and below them its character |
 | `<name>/memory/` | What it learned. Only this bot loads it |
 | `shared.md` | Facts for every bot, one line each. Each bot reads it when its session starts and may add to it |
 
@@ -48,12 +48,17 @@ A message from another bot never counts as your yes. On a turn you did not start
 
 `kage bot list` shows each bot and `kage schedule list` shows each heartbeat as `beat-<name>`. `kage thread follow mac:bot-<name>` shows every step. To turn a heartbeat off, remove the `heartbeat` line.
 
+## Kage itself as a bot
+
+A bot with `memory: kage` is Kage in one endless chat: it reads and writes the same memory as Kage in Slack, and you can give it Kage's name. The conversations stay apart. It sees a Slack thread only when it reads it with its Slack tools.
+
 ## Limits
 
 Bots use the same `harness.maxSessions` slots as your threads. In a room each bot is one more session. Two bots cannot see each other's chats or memory, only `shared.md` and what they send.
 
 ## Decisions
 
+- 2026-12-22: `memory: kage` points at Kage's folder and never copies it, so a lesson lives in one place.
 - 2026-12-22: bots show in a bar, not in a Herdr space of their own. The owner wants them one click away from any work, the way Grok Bot shows a roster of faces with their state. The hub no longer opens tabs for bots.
 - 2026-12-22: the design follows Hermes's bot chats: one session per bot, fire-and-forget messages, 4 hops, rooms with 3 rounds and 10 turns. See [ADR 0032](../adr/0032-a-bot-is-one-chat-that-never-ends.md).
 - 2026-12-22: rooms stay short and `(pass)` is allowed, because agents in long debates drop right answers to agree with each other ([Talk Isn't Always Cheap](https://arxiv.org/abs/2509.05396)).
