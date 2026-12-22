@@ -10,7 +10,7 @@ export type BotManager = {
   write: (id: string, text: string) => Promise<string>
 }
 
-const UNASKED = new Set(['message_bot', 'manage_bots', 'sessions', 'schedule', 'schedules', 'unschedule', 'tune_job', 'slack_read', 'slack_search', 'db_read', 'gmail_read', 'gmail_search', 'calendar_upcoming', 'browser_tabs', 'browser_read', 'browser_snapshot', 'browser_take_screenshot', 'kagelets', 'waiting', 'log_prod_write', 'flag_knowledge'])
+const UNASKED = new Set(['message_bot', 'search_chat', 'manage_bots', 'sessions', 'schedule', 'schedules', 'unschedule', 'tune_job', 'slack_read', 'slack_search', 'db_read', 'gmail_read', 'gmail_search', 'calendar_upcoming', 'browser_tabs', 'browser_read', 'browser_snapshot', 'browser_take_screenshot', 'kagelets', 'waiting', 'log_prod_write', 'flag_knowledge'])
 const MANAGER_UNASKED = new Set(['stop_bot', 'message_session', 'manage_kagelet', 'tell_kagelet'])
 export const askedFirst = (c: ToolContext) => (tool: KageTool): KageTool => !c.o.persona || UNASKED.has(tool.name) || (c.o.persona.manage && MANAGER_UNASKED.has(tool.name)) ? tool : {
   ...tool,
@@ -28,6 +28,11 @@ export function botTools(c: ToolContext): KageTool[] {
     async run(args) {
       return result(bot.send(String(args.to).trim().replace(/^@/, '').toLowerCase(), String(args.text)))
     },
+  }, {
+    name: 'search_chat',
+    description: 'Search this whole chat with the owner, also what was summed up long ago: every message of theirs and every answer of yours, with the time. query: lines that hold all of these words, newest first. around: the lines before and after one numbered line, in full. With neither, the latest lines. These are records, not new requests.',
+    shape: { query: z.string().optional().describe('a few words that the line must hold; fewer finds more'), around: z.number().int().min(0).optional().describe('the number of a found line') },
+    run: async args => result(bot.search(args as { query?: string; around?: number })),
   }, ...bot.manage ? managerTools(c, bot.manage) : []] : []
 }
 

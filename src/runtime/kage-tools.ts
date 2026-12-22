@@ -126,7 +126,7 @@ type SessionOptions = {
   turn?: () => Task[]
   ownerChannel?: () => string | undefined
   kagelet?: string
-  persona?: { name: string; send: (to: string, text: string) => string; manage?: BotManager }
+  persona?: { name: string; send: (to: string, text: string) => string; search: (a: { query?: string; around?: number }) => string; manage?: BotManager }
   dreaming?: string
   dreamLessons?: (a: DreamSend) => string
   flagKnowledge?: (f: NewFlag) => void

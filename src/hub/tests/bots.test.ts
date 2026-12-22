@@ -8,6 +8,7 @@ import { addBot } from '../../runtime/bot-files.ts'
 import { openStore } from '../../runtime/store.ts'
 import { botKey, HEARTBEAT, roomKey } from '../../core/bots.ts'
 import { sessionKey } from '../../core/conversations.ts'
+import type { ChatEntry } from '../../core/app-contract.ts'
 import type { Task } from '../../core/task.ts'
 
 function hub() {
@@ -15,17 +16,18 @@ function hub() {
   addBot(dir, 'scout', 'Finds things')
   addBot(dir, 'forge', 'Writes code')
   const sent: { key: string; task: Task }[] = [], said: string[] = []
+  const talk: { session: string; entries: ChatEntry[] } = { session: 's1', entries: [{ kind: 'asked', at: 1, text: 'hello' }, { kind: 'note', at: 2, text: 'hi' }] }
   const now = { paused: false, card: false, busy: new Set<string>() }
   const make = () => hubBots({
     dir, project: '/p', memory: '/kage-memory', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
     deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
     say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } },
     tune: (key, pick) => { said.push(`tune ${key} ${JSON.stringify(pick)}`) },
-    stop: key => { said.push(`stop ${key}`); return 'Stopped.' }, chat: () => ({ entries: [{ kind: 'asked', at: 1, text: 'hello' }, { kind: 'note', at: 2, text: 'hi' }] }),
+    stop: key => { said.push(`stop ${key}`); return 'Stopped.' }, chat: (key, after = 0) => key === botKey('gone') ? { session: '', next: 0, entries: [] } : { session: talk.session, next: talk.entries.length, entries: talk.entries.slice(after) },
   })
   const b = make()
   const finish = (bots: ReturnType<typeof hubBots>, text: string) => { const { key, task } = sent.at(-1)!; now.busy.delete(key); bots.answered(key, [task], text); bots.settle([task]) }
-  return { dir, store, sent, said, bar: (bots = b) => { bots.jobs.find(j => j.name === 'bot bar')!.run(1); return JSON.parse(readFileSync(join(dir, 'bots/.bar.json'), 'utf8')) as { bots: { name: string; state: string; news?: string; unread?: number }[]; rooms: { name: string; state: string; news?: string }[] } }, now, make, b, finish: (text: string, bots = b) => finish(bots, text) }
+  return { talk, dir, store, sent, said, bar: (bots = b) => { bots.jobs.find(j => j.name === 'bot bar')!.run(1); return JSON.parse(readFileSync(join(dir, 'bots/.bar.json'), 'utf8')) as { bots: { name: string; state: string; news?: string; unread?: number }[]; rooms: { name: string; state: string; news?: string }[] } }, now, make, b, finish: (text: string, bots = b) => finish(bots, text) }
 }
 
 test('a message goes out when the other bot is free, and its final text comes back as an answer that ends the exchange', () => {
@@ -234,4 +236,40 @@ test('a bot keeps the model and effort picked for it, in its file, and every sea
   assert.equal(h.b.picked(key, { model: 'opus' }), true)
   assert.deepEqual([h.b.pickOf(key)!.model, h.b.pickOf(key)!.effort], ['opus', undefined])
   assert.equal(h.b.picked('C1:1.1', { model: 'opus' }), false)
+})
+
+test('the whole chat is kept: across a sum-up, a lost transcript and a restart, once each, and it can be searched', () => {
+  const h = hub(), keep = (b = h.b) => { for (const _ of [1, 2]) b.jobs.find(j => j.name === 'bot chats')!.run(1) }
+  const read = (more: object = {}, b = h.b) => b.command({ action: 'history', name: 'scout', ...more }) as { lines: { text: string }[]; total: number; found: { n: number; text: string }[] }
+  h.now.busy.add(botKey('scout'))
+  keep()
+  assert.equal(read().total, 0)
+  h.now.busy.clear()
+  keep()
+  keep()
+  assert.deepEqual(read().lines.map(l => l.text), ['hello', 'hi'])
+  h.talk.entries.push({ kind: 'asked', at: 3, text: 'Plan the Pricing page' }, { kind: 'step', at: 4, id: 'a', tool: 'Bash', title: 'Look', detail: '' }, { kind: 'note', at: 5, text: 'Planned' })
+  keep()
+  h.talk.session = 's2'
+  h.talk.entries = [{ kind: 'asked', at: 6, text: 'and now?' }]
+  const again = h.make()
+  keep(again)
+  assert.deepEqual(read({}, again).lines.map(l => l.text), ['hello', 'hi', 'Plan the Pricing page', 'Planned', 'and now?'])
+  assert.deepEqual([read({ last: 1 }).lines.map(l => l.text), read({ last: 1 }).total], [['and now?'], 5])
+  assert.deepEqual(read({ find: 'page PLAN' }).found.map(f => [f.n, f.text]), [[2, 'Plan the Pricing page']])
+  const bot = h.b.toolFor(botKey('scout'), () => [])!
+  assert.match(bot.search({ query: 'pricing' }), /^1 found.*\n\n#2 \[.*\] owner: Plan the Pricing page$/s)
+  assert.match(bot.search({ around: 2 }), /#1 .*hi\n\n#2 .*\n\n#3 .*scout|bot: Planned/s)
+  assert.match(bot.search({ query: 'nowhere' }), /^Nothing has all/)
+  assert.match((h.b.command({ action: 'history', name: '../x' }) as { refused: string }).refused, /short lowercase/)
+})
+
+test('a room keeps every line too, past what the hub holds for its turns', () => {
+  const h = hub()
+  h.b.command({ action: 'room', name: 'launch', members: ['scout', 'forge'] })
+  h.b.command({ action: 'say-room', name: 'launch', text: 'ship the invoice fix' })
+  const read = (more: object = {}) => h.b.command({ action: 'history', name: 'launch', room: true, ...more }) as { lines: { by: string }[]; total: number; found: { text: string }[] }
+  assert.deepEqual([read().lines.map(l => l.by), read().total], [['you'], 1])
+  assert.equal(read({ find: 'invoice' }).found.length, 1)
+  assert.match(h.b.toolFor(roomKey('scout', 'launch'), () => [])!.search({ query: 'invoice' }), /^1 found/)
 })

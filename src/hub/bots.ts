@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import type { ChatEntry } from '../core/app-contract.ts'
 import { newRoom, ownerSays, giveTurn, spoke, type Room } from '../core/bot-rooms.ts'
-import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, sendRefusal, type Mail, type Mind } from '../core/bots.ts'
+import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, searchText, sendRefusal, findSaid, type Mail, type Mind } from '../core/bots.ts'
+import { chatView } from '../core/bot-screen.ts'
+import type { Ran } from '../core/chat.ts'
 import type { Conversation, Lane } from '../core/conversations.ts'
 import type { Delivery } from '../core/sessions.ts'
 import type { Task } from '../core/task.ts'
 import { botsDir, editBot, readBots, readShared, sharedFile, writeBar } from '../runtime/bot-files.ts'
+import { chatFile, keepLines, readKept, roomFile } from '../runtime/bot-log.ts'
 import { log } from '../runtime/log.ts'
 import type { Store } from '../runtime/store.ts'
 import { managerOf } from './bot-manager.ts'
@@ -21,10 +24,10 @@ type Options = {
   say: (key: string, text: string) => { ok: true } | { refused: string }
   stop: (key: string) => string
   tune: (key: string, pick: Mind) => void
-  chat: (key: string) => { entries: ChatEntry[] }
+  chat: (key: string, after?: number) => { entries: ChatEntry[]; session: string; next: number; ran?: Ran }
 }
-export type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; last: Map<string, { chain: string; hops: number }> }
-type Asked = { action?: unknown; model?: unknown; effort?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown }
+export type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; grown: Map<string, string>; last: Map<string, { chain: string; hops: number }> }
+type Asked = { action?: unknown; model?: unknown; effort?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown; room?: unknown; last?: unknown; find?: unknown }
 
 const WATCHED = 15_000
 const TRIES = 3
@@ -43,6 +46,40 @@ function watch(b: Bots, chat: string) {
   delete b.state.news[chat]
   delete b.state.unread?.[chat]
   save(b)
+}
+
+function keepRoom(b: Bots, name: string) {
+  keepLines(roomFile(b.o.dir, name), (b.state.rooms[name]?.log ?? []).map(l => ({ by: l.who === 'owner' ? 'you' : l.who, text: l.text, at: l.at })))
+}
+
+function keepChat(b: Bots, bot: string) {
+  const key = botKey(bot), file = chatFile(b.o.dir, bot)
+  if (b.o.ready(key) === 'busy') return
+  const { mark } = readKept(file), more = b.o.chat(key, mark?.next), page = mark && more.session !== mark.session ? b.o.chat(key) : more
+  if (!page.session || (page.session === mark?.session && page.next === mark.next)) return
+  const size = `${page.session} ${page.next}`
+  if (b.grown.get(key) !== size) { b.grown.set(key, size); return }
+  const ran = page.ran ?? mark?.ran
+  keepLines(file, chatView(page.entries, false, Infinity).lines, { session: page.session, next: page.next, ...ran && { ran } })
+}
+
+function keep(b: Bots) {
+  for (const { name } of readBots(b.o.dir).bots) try { keepChat(b, name) } catch (e) { log(`the chat with ${name} was not kept`, e) }
+  for (const name of Object.keys(b.state.rooms)) try { keepRoom(b, name) } catch (e) { log(`the room ${name} was not kept`, e) }
+}
+
+export function wholeChat(b: Bots, bot: string) {
+  const { lines, mark } = readKept(chatFile(b.o.dir, bot)), last = lines.at(-1)?.at ?? 0
+  return [...lines, ...chatView(b.o.chat(botKey(bot), mark?.next).entries, false).lines.filter(l => l.at > last)]
+}
+
+const PAGE = 80
+function history(b: Bots, name: string, m: Asked): object {
+  if (!BOT_NAME.test(name)) return { refused: 'a name is a short lowercase word' }
+  if (m.room === true) keepRoom(b, name)
+  const { lines, mark } = readKept(m.room === true ? roomFile(b.o.dir, name) : chatFile(b.o.dir, name))
+  if (typeof m.find === 'string') return { found: findSaid(lines, m.find), total: lines.length }
+  return { lines: lines.slice(-(typeof m.last === 'number' && m.last > 0 ? m.last : PAGE)), total: lines.length, ...mark && { mark } }
 }
 
 export const botState = (b: Bots, key: string) => b.o.cardOpen(key) ? 'waiting' : b.o.ready(key) === 'busy' ? 'working' : 'idle'
@@ -158,6 +195,7 @@ function command(b: Bots, m: Asked): object {
   const now = Date.now(), room = Object.hasOwn(b.state.rooms, name) ? b.state.rooms[name] : undefined
   if (m.action === 'list') return { ...readBots(b.o.dir), rooms: Object.entries(b.state.rooms).map(([n, r]) => ({ name: n, members: r.members })) }
   if (m.action === 'tune') return setPick(b, name, m)
+  if (m.action === 'history') return history(b, name, m)
   if (m.action === 'room') return openRoom(b, name, Array.isArray(m.members) ? m.members.filter(x => typeof x === 'string') : [])
   if (m.action === 'read' && room) watch(b, `#${name}`)
   if (m.action === 'read') return room ? { lines: room.log.filter(l => l.n > (typeof m.after === 'number' ? m.after : 0)), members: room.members, ...room.speaking && { speaking: room.speaking } } : { refused: `no room named "${name}"` }
@@ -176,13 +214,13 @@ function command(b: Bots, m: Asked): object {
 }
 
 export function hubBots(o: Options) {
-  const b: Bots = { o, state: { mail: [], rooms: {}, ...o.store.load('bots') as Partial<State> }, watched: new Map(), told: new Set(), last: new Map() }
+  const b: Bots = { o, state: { mail: [], rooms: {}, ...o.store.load('bots') as Partial<State> }, watched: new Map(), told: new Set(), grown: new Map(), last: new Map() }
   const cut = Date.now()
   for (const m of b.state.mail.filter(x => x.sent && !o.cardOpen(x.toKey))) fail(b, m, 'Kage restarted during its turn', cut)
   return {
     pump: (now: number) => pump(b, now),
     sync: (now: number) => sync(b, now),
-    jobs: [{ name: 'bots', every: 60_000, run: (now: number) => sync(b, now) }, { name: 'bot messages', every: 10_000, run: (now: number) => pump(b, now) }, { name: 'bot bar', every: 1000, run: () => drawBar(b) }],
+    jobs: [{ name: 'bots', every: 60_000, run: (now: number) => sync(b, now) }, { name: 'bot messages', every: 10_000, run: (now: number) => pump(b, now) }, { name: 'bot chats', every: 10_000, run: () => keep(b) }, { name: 'bot bar', every: 1000, run: () => drawBar(b) }],
     command: (m: object) => command(b, m),
     watched: <A, R>(read: (key: string, at?: A) => R) => (key: string, at?: A): R => { if (botOf(key)) watch(b, key); return read(key, at) },
     memoryOf: (key: string) => { const at = botOf(key); return at && memoryDir(o, at.bot) },
@@ -196,7 +234,7 @@ export function hubBots(o: Options) {
       const at = botOf(key), { bots } = readBots(o.dir), bot = bots.find(x => x.name === at?.bot)
       return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), memory: memoryDir(o, bot.name), sharedFile: sharedFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })
     },
-    toolFor: (key: string, turn: () => Task[]) => { const at = botOf(key); return at && { name: at.bot, send: (to: string, text: string) => send(b, key, turn(), to, text), ...readBots(o.dir).bots.find(x => x.name === at.bot)?.manager && { manage: managerOf(b, at.bot) } } },
+    toolFor: (key: string, turn: () => Task[]) => { const at = botOf(key); return at && { name: at.bot, send: (to: string, text: string) => send(b, key, turn(), to, text), search: (a: { query?: string; around?: number }) => { if (at.room) keepRoom(b, at.room); return searchText(readKept(at.room ? roomFile(o.dir, at.room) : chatFile(o.dir, at.bot)).lines, a) }, ...readBots(o.dir).bots.find(x => x.name === at.bot)?.manager && { manage: managerOf(b, at.bot) } } },
     answered(key: string, tasks: Task[], text: string) {
       const at = botOf(key), now = Date.now()
       if (!at) return

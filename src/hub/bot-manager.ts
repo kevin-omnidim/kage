@@ -1,9 +1,8 @@
-import { chatView } from '../core/bot-screen.ts'
 import { botKey, roomKey } from '../core/bots.ts'
 import { addBot, editBot, readBots, retireBot } from '../runtime/bot-files.ts'
 import { herdrSessions, readSession, writeSession } from '../runtime/herdr-sessions.ts'
 import type { BotAsk, BotManager } from '../runtime/tools/bot-tools.ts'
-import { botState, news, openRoom, save, sync, today, tune, type Bots } from './bots.ts'
+import { wholeChat, botState, news, openRoom, save, sync, today, tune, type Bots } from './bots.ts'
 
 const MOST_BOTS = 12
 
@@ -32,7 +31,7 @@ function act(b: Bots, self: string, a: BotAsk): string {
     return `Made ${name}. It is in the owner's list now. Give it its first task with message_bot.`
   }
   if (!bots.some(x => x.name === name)) return `refused: no bot named "${name}". Bots: ${bots.map(x => x.name).join(', ')}`
-  if (a.action === 'read') return chatView(b.o.chat(botKey(name)).entries, false).lines.slice(-20).map(l => `[${l.by === 'you' ? 'owner' : l.by === 'bot' ? name : 'woken by'}] ${l.text.slice(0, 1500)}`).join('\n') || 'Nothing in its chat yet.'
+  if (a.action === 'read') return wholeChat(b, name).slice(-20).map(l => `[${l.by === 'you' ? 'owner' : l.by === 'bot' ? name : 'woken by'}] ${l.text.slice(0, 1500)}`).join('\n') || 'Nothing in its chat yet.'
   if (name === self) return 'refused: your own character is the owner\'s to change'
   if (a.action === 'teach' ? !a.lesson?.trim() : !a.about && !a.character && !a.heartbeat && !a.model && !a.effort) return `refused: say what to ${a.action}`
   editBot(b.o.dir, name, a.action === 'teach' ? { lesson: a.lesson! } : { ...a.about && { about: a.about }, ...a.character && { character: a.character }, ...a.heartbeat && { heartbeat: a.heartbeat }, ...a.model && { model: a.model }, ...a.effort && { effort: a.effort } }, today())

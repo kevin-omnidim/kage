@@ -4,7 +4,7 @@ import { askedFirst, botTools } from '../tools/bot-tools.ts'
 import type { KageTool, ToolContext } from '../kage-tools.ts'
 
 const tool = (name: string): KageTool => ({ name, description: '', shape: {}, run: async () => ({ text: 'ran' }) })
-const context = (persona: boolean, asks: unknown[]) => ({ o: persona ? { persona: { name: 'forge', send: (to: string) => to === 'scout' ? 'Sent to scout.' : 'refused: no bot' } } : {}, ownerAsks: () => asks, s: { describe: () => ({}) } }) as unknown as ToolContext
+const context = (persona: boolean, asks: unknown[]) => ({ o: persona ? { persona: { name: 'forge', send: (to: string) => to === 'scout' ? 'Sent to scout.' : 'refused: no bot', search: () => 'found' } } : {}, ownerAsks: () => asks, s: { describe: () => ({}) } }) as unknown as ToolContext
 
 test("a bot's acting tools run only on the owner's own message, and its reads always run", async () => {
   const run = async (persona: boolean, asks: unknown[], name: string) => (await askedFirst(context(persona, asks))(tool(name)).run({})).text
@@ -32,7 +32,7 @@ test('a manager runs bots, sessions and kagelets unasked, and still waits for th
     c.s.describe = () => c.s as never
     return Promise.all(botTools(c).map(askedFirst(c)).map(async t => [t.name, !(await t.run({ to: 'scout', text: 'x' })).isError]))
   }
-  assert.deepEqual(await run([]), [['message_bot', true], ['manage_bots', true], ['stop_bot', true], ['sessions', true], ['message_session', false]])
+  assert.deepEqual(await run([]), [['message_bot', true], ['search_chat', true], ['manage_bots', true], ['stop_bot', true], ['sessions', true], ['message_session', false]])
   const c = context(true, [])
   c.o.persona!.manage = manage
   assert.equal((await askedFirst(c)(tool('manage_kagelet')).run({})).text, 'ran')

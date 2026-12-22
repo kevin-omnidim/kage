@@ -26,14 +26,15 @@ Everything is in `~/.config/kage/bots/`. Edit a file and the bot follows it: the
 | File | Holds |
 |---|---|
 | `<name>/bot.md` | `about` (one line, which the other bots see), `heartbeat` (a cron line in local time; leave it out for a bot that never wakes by itself), `memory: kage` (use Kage's own memory folder, not one of its own), `manager: true` (it may manage the other bots), `model` and `effort` (left out: your own Claude Code default), and below them its character |
+| `<name>/chat.jsonl` | Every message of yours and every answer, from the first day, with known secrets masked. The hub adds to it within 20 seconds after each turn. Tool output is not in it. `.rooms/<room>.jsonl` is the same for a group chat |
 | `<name>/memory/` | What it learned. Only this bot loads it |
 | `shared.md` | Facts for every bot, one line each. Each bot reads it when its session starts and may add to it |
 
-To remove a bot, delete its folder. Its heartbeat goes within a minute.
+To remove a bot, delete its folder, and its chat goes with it. Its heartbeat goes within a minute.
 
 ## What it does by itself
 
-- **One session.** At `harness.compactTokens` (200,000) the chat is summed up and goes on. The full transcript stays on disk, and the bot is told where, so it can look up what the summary dropped. Claude Code deletes transcripts that nobody touched for 30 days, and then the bot keeps only its memory.
+- **One session.** At `harness.compactTokens` (200,000) the chat is summed up and goes on. The conversation itself is kept for good in the bot's `chat.jsonl`, and the bot looks up there, with `search_chat`, what the summary dropped.
 - **Heartbeat.** It looks at open work and writes to you only when there is news. An empty wake shows nothing. Each wake is a model turn over the whole chat, so three a day is the default. `jobs.dailyUsd` caps all scheduled runs together.
 - **Reminders and checks.** Ask for one in the chat. The run comes back to the same chat.
 - **News while nobody watches.** The bot's face shows how many unread messages it has, and its eyes blink, until you open its chat. The count survives a restart.
@@ -63,6 +64,12 @@ A lesson is a dated line under `## Taught` in the bot's file, and applies when i
 
 Pick them in the chat window, tell the bot in words ("use opus max"), or run `kage bot tune scout --model opus --effort high`. `none` goes back to the default. The pick is kept in the bot's file, applies from its next step, and holds in its rooms too. A room shows what each of its bots runs on.
 
+## Old messages and search
+
+The chat window opens on the last 80 messages. "Show earlier messages" at the top loads more, back to the first day. The magnifier in the header, or Cmd+F, searches the whole chat: type words, and a click on a result opens the chat at that message. In a terminal: `kage bot find scout pricing page`. A line matches when it holds all of the words, in any order.
+
+The bot searches the same record with `search_chat`, only its own chat, or the room it sits in. If it says that it does not remember, tell it to search.
+
 ## Check and undo
 
 `kage bot list` shows each bot and `kage schedule list` shows each heartbeat as `beat-<name>`. `kage thread follow mac:bot-<name>` shows every step. To turn a heartbeat off, remove the `heartbeat` line.
@@ -88,3 +95,4 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-22: a manager runs the bots, sessions and kagelets without asking first, because the owner wants one bot that runs the system. What reaches other people or changes Kage's own settings still waits for the owner, since a wake can be started by text that others wrote. Retiring keeps the files.
 - 2026-12-22: teaching is a line in the bot's own file, not a message, so it outlives the chat.
 - 2026-12-22: the chat shows the model of the last answer, not of the setting, because a setting can name a family (`opus`) and a default can change under it. Two separate small controls in the message box, model and effort, follow Hermes desktop, and the menu rows with one line of help follow Grok and Claude.
+- 2026-12-22: each chat has its own record, apart from Claude Code's transcript. The window read the last 1 MB of the transcript, and one screenshot in it hid all older messages; after a sum-up the bot had to look for the owner's words between megabytes of tool output. Search is plain words over that file, with no index: a year of chat is a few megabytes.

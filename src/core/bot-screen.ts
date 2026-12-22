@@ -36,10 +36,10 @@ export function botScreen() {
 }
 
 const VIEW_LINES = 80
-export function chatView(entries: readonly ChatEntry[], busy: boolean): ChatView {
+export function chatView(entries: readonly ChatEntry[], busy: boolean, most = VIEW_LINES): ChatView {
   const screen = botScreen(), said = [...screen.show(entries), ...busy ? [] : screen.settle()]
   const newest = said.at(-1), done = new Set(entries.flatMap(e => e.kind === 'result' ? [e.of] : [])), from = entries.findLastIndex(e => e.kind === 'asked' || e.kind === 'wake')
   const open = busy ? entries.slice(from + 1).find(e => e.kind === 'step' && !done.has(e.id)) : undefined
   const doing = open?.kind === 'step' ? { doing: open.title || open.tool, since: open.at } : busy && newest?.by === 'step' && { doing: newest.text }
-  return { lines: said.filter(s => s.by !== 'step').slice(-VIEW_LINES), ...doing }
+  return { lines: said.filter(s => s.by !== 'step').slice(-most), ...doing }
 }
