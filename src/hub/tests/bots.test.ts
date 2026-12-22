@@ -16,14 +16,17 @@ function hub() {
   addBot(dir, 'scout', 'Finds things')
   addBot(dir, 'forge', 'Writes code')
   const sent: { key: string; task: Task }[] = [], said: string[] = []
-  const talk: { session: string; entries: ChatEntry[] } = { session: 's1', entries: [{ kind: 'asked', at: 1, text: 'hello' }, { kind: 'note', at: 2, text: 'hi' }] }
+  const talk: { session: string; page: number; entries: ChatEntry[] } = { session: 's1', page: 80, entries: [{ kind: 'asked', at: 1, text: 'hello' }, { kind: 'note', at: 2, text: 'hi' }] }
   const now = { paused: false, card: false, busy: new Set<string>() }
   const make = () => hubBots({
     dir, project: '/p', memory: '/kage-memory', store, ready: k => (now.busy.has(k) ? 'busy' : 'ready'), paused: () => now.paused, cardOpen: () => now.card,
     deliver: (c, task, _p, lane) => { const key = sessionKey(c, { lane }); sent.push({ key, task }); now.busy.add(key); return 'sent' },
     say: (key, text) => { said.push(`${key} ${text}`); return { ok: true } },
     tune: (key, pick) => { said.push(`tune ${key} ${JSON.stringify(pick)}`) },
-    stop: key => { said.push(`stop ${key}`); return 'Stopped.' }, chat: (key, after = 0) => key === botKey('gone') ? { session: '', next: 0, entries: [] } : { session: talk.session, next: talk.entries.length, entries: talk.entries.slice(after) },
+    stop: key => { said.push(`stop ${key}`); return 'Stopped.' }, chat: (_key, at) => {
+      const to = at && 'before' in at ? at.before : talk.entries.length, from = at && 'after' in at ? at.after ?? 0 : Math.max(0, to - talk.page)
+      return { session: talk.session, next: to, from, entries: talk.entries.slice(from, to) }
+    },
   })
   const b = make()
   const finish = (bots: ReturnType<typeof hubBots>, text: string) => { const { key, task } = sent.at(-1)!; now.busy.delete(key); bots.answered(key, [task], text); bots.settle([task]) }
@@ -239,7 +242,8 @@ test('a bot keeps the model and effort picked for it, in its file, and every sea
 })
 
 test('the whole chat is kept: across a sum-up, a lost transcript and a restart, once each, and it can be searched', () => {
-  const h = hub(), keep = (b = h.b) => { for (const _ of [1, 2]) b.jobs.find(j => j.name === 'bot chats')!.run(1) }
+  const h = hub(), keep = (b = h.b) => { for (const _ of [1, 2, 3]) b.jobs.find(j => j.name === 'bot chats')!.run(1) }
+  h.talk.page = 1
   const read = (more: object = {}, b = h.b) => b.command({ action: 'history', name: 'scout', ...more }) as { lines: { text: string }[]; total: number; found: { n: number; text: string }[] }
   h.now.busy.add(botKey('scout'))
   keep()

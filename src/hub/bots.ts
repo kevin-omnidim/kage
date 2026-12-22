@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { ChatEntry } from '../core/app-contract.ts'
+import type { ChatCursor, ChatEntry } from '../core/app-contract.ts'
 import { newRoom, ownerSays, giveTurn, spoke, type Room } from '../core/bot-rooms.ts'
 import { BOT_NAME, botKey, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, searchText, sendRefusal, findSaid, type Mail, type Mind } from '../core/bots.ts'
 import { chatView } from '../core/bot-screen.ts'
@@ -24,9 +24,10 @@ type Options = {
   say: (key: string, text: string) => { ok: true } | { refused: string }
   stop: (key: string) => string
   tune: (key: string, pick: Mind) => void
-  chat: (key: string, after?: number) => { entries: ChatEntry[]; session: string; next: number; ran?: Ran }
+  chat: (key: string, at?: ChatCursor) => Page
 }
-export type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; grown: Map<string, string>; last: Map<string, { chain: string; hops: number }> }
+type Page = { entries: ChatEntry[]; session: string; next: number; from: number; ran?: Ran }
+export type Bots = { o: Options; state: State; watched: Map<string, number>; told: Set<string>; bar?: string; grown: Map<string, string>; filling: Map<string, Page>; last: Map<string, { chain: string; hops: number }> }
 type Asked = { action?: unknown; model?: unknown; effort?: unknown; name?: unknown; text?: unknown; members?: unknown; after?: unknown; room?: unknown; last?: unknown; find?: unknown }
 
 const WATCHED = 15_000
@@ -52,13 +53,22 @@ function keepRoom(b: Bots, name: string) {
   keepLines(roomFile(b.o.dir, name), (b.state.rooms[name]?.log ?? []).map(l => ({ by: l.who === 'owner' ? 'you' : l.who, text: l.text, at: l.at })))
 }
 
+function firstRead(b: Bots, key: string): Page | undefined {
+  const was = b.filling.get(key), page = was ? b.o.chat(key, { session: was.session, before: was.from }) : b.o.chat(key)
+  const all = was ? { ...was, from: page.from, entries: [...page.entries, ...was.entries] } : page
+  if (all.from > 0 && page.from !== was?.from) { b.filling.set(key, all); return undefined }
+  b.filling.delete(key)
+  return all
+}
+
 function keepChat(b: Bots, bot: string) {
   const key = botKey(bot), file = chatFile(b.o.dir, bot)
   if (b.o.ready(key) === 'busy') return
-  const { mark } = readKept(file), more = b.o.chat(key, mark?.next), page = mark && more.session !== mark.session ? b.o.chat(key) : more
-  if (!page.session || (page.session === mark?.session && page.next === mark.next)) return
+  const { mark } = readKept(file), more = mark && !b.filling.has(key) ? b.o.chat(key, { after: mark.next }) : undefined
+  const page = more && more.session === mark?.session ? more : firstRead(b, key)
+  if (!page?.session || (page.session === mark?.session && page.next === mark.next)) return
   const size = `${page.session} ${page.next}`
-  if (b.grown.get(key) !== size) { b.grown.set(key, size); return }
+  if (page === more && b.grown.get(key) !== size) { b.grown.set(key, size); return }
   const ran = page.ran ?? mark?.ran
   keepLines(file, chatView(page.entries, false, Infinity).lines, { session: page.session, next: page.next, ...ran && { ran } })
 }
@@ -70,7 +80,7 @@ function keep(b: Bots) {
 
 export function wholeChat(b: Bots, bot: string) {
   const { lines, mark } = readKept(chatFile(b.o.dir, bot)), last = lines.at(-1)?.at ?? 0
-  return [...lines, ...chatView(b.o.chat(botKey(bot), mark?.next).entries, false).lines.filter(l => l.at > last)]
+  return [...lines, ...chatView(b.o.chat(botKey(bot), mark && { after: mark.next }).entries, false).lines.filter(l => l.at > last)]
 }
 
 const PAGE = 80
@@ -214,7 +224,7 @@ function command(b: Bots, m: Asked): object {
 }
 
 export function hubBots(o: Options) {
-  const b: Bots = { o, state: { mail: [], rooms: {}, ...o.store.load('bots') as Partial<State> }, watched: new Map(), told: new Set(), grown: new Map(), last: new Map() }
+  const b: Bots = { o, state: { mail: [], rooms: {}, ...o.store.load('bots') as Partial<State> }, watched: new Map(), told: new Set(), grown: new Map(), filling: new Map(), last: new Map() }
   const cut = Date.now()
   for (const m of b.state.mail.filter(x => x.sent && !o.cardOpen(x.toKey))) fail(b, m, 'Kage restarted during its turn', cut)
   return {

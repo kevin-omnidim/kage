@@ -26,7 +26,7 @@ Everything is in `~/.config/kage/bots/`. Edit a file and the bot follows it: the
 | File | Holds |
 |---|---|
 | `<name>/bot.md` | `about` (one line, which the other bots see), `heartbeat` (a cron line in local time; leave it out for a bot that never wakes by itself), `memory: kage` (use Kage's own memory folder, not one of its own), `manager: true` (it may manage the other bots), `model` and `effort` (left out: your own Claude Code default), and below them its character |
-| `<name>/chat.jsonl` | Every message of yours and every answer, from the first day, with known secrets masked. The hub adds to it within 20 seconds after each turn. Tool output is not in it. `.rooms/<room>.jsonl` is the same for a group chat |
+| `<name>/chat.jsonl` | Every message of yours and every answer, from the first day, with known secrets masked. The hub adds to it within 20 seconds after each turn. The first time, it reads an old transcript back to its start in small pieces, one every 10 seconds, so a big one takes a few minutes and Kage never stalls. To build a record again from the transcript, move `chat.jsonl` away. Tool output is not in it. `.rooms/<room>.jsonl` is the same for a group chat |
 | `<name>/memory/` | What it learned. Only this bot loads it |
 | `shared.md` | Facts for every bot, one line each. Each bot reads it when its session starts and may add to it |
 
