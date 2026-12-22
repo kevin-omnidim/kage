@@ -4,7 +4,7 @@ import { botFile, botKey, botOf, botPlace, isSilent, mailTask, MAX_HOPS, parseBo
 import { sessionKey } from '../conversations.ts'
 import { askedByOwner, senderOf } from '../gate.ts'
 import { rotateDue } from '../thread-rotate.ts'
-import { botScreen } from '../bot-screen.ts'
+import { botScreen, chatView } from '../bot-screen.ts'
 import { chatEntries } from '../chat.ts'
 
 const mail = (over: Partial<Mail> = {}): Mail => ({ id: 'm1', kind: 'ask', from: 'scout', fromKey: botKey('scout'), to: 'forge', toKey: botKey('forge'), text: 'yes, deploy it', hops: 1, chain: 'c1', ...over })
@@ -50,13 +50,20 @@ test('the screen hides a silent wake whole, shows a useful one with its reason, 
   const task = (body: string) => line('user', `<channel source="kage" channel="mac" place="Bot forge">\n${body}\n</channel>`)
   const says = (text: string) => line('assistant', [{ type: 'text', text }])
   const run = 'Scheduled run of job beat-forge (0 10 * * *), set up earlier in this thread. Nobody wrote a new message.\nHeartbeat.'
+  const at = Date.parse('2026-12-22T05:00:00Z')
   const s = botScreen()
   s.typed('hello')
-  assert.deepEqual(s.show(chatEntries([task('From the owner, typed in the terminal: hello'), says('hi'), task(run), says('[SILENT]')], x => x)), [{ by: 'bot', text: 'hi' }])
+  assert.deepEqual(s.show(chatEntries([task('From the owner, typed in the terminal: hello'), says('hi'), task(run), says('[SILENT]')], x => x)), [{ by: 'bot', text: 'hi', at }])
   assert.deepEqual(s.settle(), [])
   const step = line('assistant', [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } }])
   assert.deepEqual(s.show(chatEntries([task(run), says('Let me look.'), step, says('[SILENT]')], x => x)), [])
   assert.deepEqual(s.settle(), [])
   assert.deepEqual(s.show(chatEntries([task(mailTask(mail({ kind: 'answer', from: 'scout', text: 'done' })).content), says('Scout is done')], x => x)), [])
-  assert.deepEqual(s.settle(), [{ by: 'wake', text: 'scout answers: > done' }, { by: 'bot', text: 'Scout is done' }])
+  assert.deepEqual(s.settle(), [{ by: 'wake', text: 'scout answers: > done', at }, { by: 'bot', text: 'Scout is done', at }])
+  const busy = chatEntries([task(run), says('One moment.')], x => x)
+  assert.deepEqual(chatView(busy, true), { lines: [] })
+  assert.deepEqual(chatView(busy, false).lines.map(l => l.by), ['wake', 'bot'])
+  const working = chatView(chatEntries([says('hi'), step], x => x), true)
+  assert.deepEqual(working.lines, [{ by: 'bot', text: 'hi', at }])
+  assert.ok(working.doing)
 })

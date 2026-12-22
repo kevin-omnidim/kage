@@ -1,13 +1,14 @@
 import type { ChatEntry } from './app-contract.ts'
 import { isSilent } from './bots.ts'
 
-export type Said = { by: 'you' | 'bot' | 'wake' | 'step'; text: string }
+export type Said = { by: 'you' | 'bot' | 'wake' | 'step'; text: string; at: number }
+export type ChatView = { lines: { by: string; text: string; at: number }[]; doing?: string }
 
 export function botScreen() {
-  let woke: string | undefined, draft: string | undefined
+  let woke: { text: string; at: number } | undefined, draft: typeof woke
   const typed: string[] = []
   const settle = (): Said[] => {
-    const out: Said[] = draft === undefined || isSilent(draft) ? [] : [{ by: 'wake', text: woke! }, { by: 'bot', text: draft }]
+    const out: Said[] = draft === undefined || isSilent(draft.text) ? [] : [{ by: 'wake', ...woke! }, { by: 'bot', ...draft }]
     woke = draft = undefined
     return out
   }
@@ -21,15 +22,22 @@ export function botScreen() {
           out.push(...settle())
           const at = typed.indexOf(e.text.trim())
           if (at >= 0) typed.splice(at, 1)
-          else out.push({ by: 'you', text: e.text })
-        } else if (e.kind === 'wake') { out.push(...settle()); woke = e.text.split('\n')[0]! }
+          else out.push({ by: 'you', text: e.text, at: e.at })
+        } else if (e.kind === 'wake') { out.push(...settle()); woke = { text: e.text.split('\n')[0]!, at: e.at } }
         else if (e.kind === 'note' || e.kind === 'reply') {
-          if (woke === undefined) out.push({ by: 'bot', text: e.text })
-          else draft = e.text
+          if (woke === undefined) out.push({ by: 'bot', text: e.text, at: e.at })
+          else draft = { text: e.text, at: e.at }
         } else if (e.kind === 'step' && woke !== undefined) draft = undefined
-        else if (e.kind === 'step') out.push({ by: 'step', text: e.title || e.tool })
+        else if (e.kind === 'step') out.push({ by: 'step', text: e.title || e.tool, at: e.at })
       }
       return out
     },
   }
+}
+
+const VIEW_LINES = 80
+export function chatView(entries: readonly ChatEntry[], busy: boolean): ChatView {
+  const screen = botScreen(), said = [...screen.show(entries), ...busy ? [] : screen.settle()]
+  const doing = busy ? said.at(-1) : undefined
+  return { lines: said.filter(s => s.by !== 'step').slice(-VIEW_LINES), ...doing?.by === 'step' && { doing: doing.text } }
 }

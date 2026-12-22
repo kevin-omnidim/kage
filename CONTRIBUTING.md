@@ -155,7 +155,7 @@ There is no build. Node runs the TypeScript files as they are, so write only syn
 | `agents.ts` | Talking to another agent: the tag on every part of a post that must reach it (only with `tag_agent`), and the loop guard. |
 | `bots.ts` | A bot: its keys, its file, its prompt, a message between two bots as a task, the hop and open caps, and what a silent answer is. |
 | `bot-rooms.ts` | A group chat of bots: who speaks next, the round and turn caps, and the lines a bot has not seen. |
-| `bot-screen.ts` | What `kage bot chat` shows of a transcript: silent wakes stay hidden, a useful one shows its reason. |
+| `bot-screen.ts` | What `kage bot chat` shows of a transcript: silent wakes stay hidden, a useful one shows its reason. `chatView` is the same as data, for `kage bot view`. |
 | `leftovers.ts` | What a session left running (#276): a process whose folder is gone, a test run past 10 minutes, a container its restart policy restarted within the hour, and the line that names the command that stops each. `src/cli/doctor/leftovers.ts` reads `ps`, `lsof` and Docker or Podman, and `src/cli/top-leftovers.ts` counts them each minute for the `kage top` banner. Kage only reports, and the owner decides. |
 | `host.ts` | The host snapshot (#728): every metric with its unit and source or the reason it is missing, rates from two samples on one boot (none across a restart, a counter reset, a sleep or a clock jump), the pressure level from OS pressure, paging and CPU (never from used swap alone), and ok, partial or unavailable. `src/runtime/host.ts` reads the machine. |
 | `host-linux.ts` | Reading `/proc/meminfo`, `/proc/pressure/memory`, `/proc/vmstat` and `/proc/diskstats` (whole disks only). |

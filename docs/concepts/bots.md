@@ -17,7 +17,7 @@ In a chat, Enter sends, also while the bot works: it reads the new message in th
 
 ## The list in Herdr
 
-The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. Text you typed but did not send is lost then. A closed chat has no terminal, so an answer that comes later shows as news.
+The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. The chat is a second mod, `mods/bot-chat`: formatted messages, what the bot does now, Stop, and Yes and No for an approval card. Enter sends, Shift+Enter starts a new line, and text you did not send is kept for the next time you open it. It runs on `kage bot view`, `say`, `answer` and `cut`, which act as the owner, so a session's shell is refused them. A closed chat has no terminal, so an answer that comes later shows as news.
 
 ## Its files
 
@@ -65,3 +65,4 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-22: a message must carry its own context, because agents do not ask for what only another one knows ([hidden-profile study](https://arxiv.org/abs/2505.11556)), and passing raw history passes on its drift ([Inherited Goal Drift](https://arxiv.org/abs/2603.03258)).
 - 2026-12-22: silence is the default for a wake, because a needless interruption costs trust ([PRISM](https://arxiv.org/abs/2602.01532)).
 - 2026-12-22: a cut turn is not repeated, because retries after a crash duplicate what was already done ([Idempotency Is Not Recovery](https://arxiv.org/abs/2611.23353)).
+- 2026-12-22: the Herdr chat is a drawn window over `kage bot view`, not `kage bot chat` in a terminal: a terminal shows raw Markdown, cuts words and loses a draft. `kage bot chat` stays for any other terminal.
