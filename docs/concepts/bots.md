@@ -21,13 +21,23 @@ The hub writes `bots/.bar.json` whenever something changes: each bot and room wi
 
 ## The bots at the notch
 
-Kage Notch is a small Mac app, apart from Herdr, so it works over any app and in full screen. Install or update it with `notch/install.sh` (Apple Silicon or Intel, macOS 15 or later, Apple's command line tools). It opens at login; right-click it to change that or to quit.
+Kage Notch is a small Mac app, apart from Herdr, so it works over any app and in full screen. Install or update it with `notch/install.sh` (Apple Silicon or Intel, macOS 26 or later, Apple's command line tools). It opens at login; right-click it to change that or to quit.
 
 - **Quiet:** with nothing new you see only the notch. On a screen without one, it hangs from the top edge.
 - **A bot has something:** its face and one line show for 8 seconds, then a small face and the number of unread messages stay until you read them, here or in Herdr. It never takes the keyboard by itself.
-- **A click** opens the message, marks it read, and the bot says it. The square stops the voice, the speaker says it again. Nothing is spoken without a click.
+- **A click** opens the message, marks it read, and the bot says it. The square stops the voice, the speaker says it again.
 - **In the open card** you can answer, press Yes or No on an approval, switch to another waiting bot by its face, or open the whole chat in Herdr. A click outside, Escape or the cross closes it. A text you did not send stays until the app quits.
 - **Open the app again** (Spotlight, "Kage Notch") to talk to a bot when nothing is waiting.
+
+**Talk to it:** hold Control and Option, speak, and let go. Your words show while you speak, go to Soul at once (or to the bot whose card is open), and the answer is spoken. Three dots mean it is at work; click them to see the chat. The card closes 10 seconds after the voice ends, unless the pointer is on it, a card waits for your yes, or you started to type. Hold the keys again to go on, also while the bot speaks: it stops and listens.
+
+- Pressing another key while you hold them cancels, so shortcuts with Control and Option still work.
+- macOS writes the words down on the Mac, in its mixed Indian languages mode (English, Hindi and more in one sentence) where it has one. The sound is not kept and does not leave the Mac. The first time it may download the language.
+- The message starts with 🎙, which tells the bot that names and numbers can be misheard: it repeats what it understood before a step that cannot be undone. An approval card still needs a click.
+- For 30 minutes after you talked, later messages of that bot are spoken too, such as the result of work it gave to another bot. Not while another app uses the microphone: then they only show, so a call is not disturbed.
+- macOS asks once for the microphone, and again after each update, because the app is not signed by a paid developer account.
+
+Apart from that, nothing is spoken without a click.
 
 **The voice** is [Pocket TTS](https://github.com/kyutai-labs/pocket-tts), which runs on the Mac: no message leaves it. The first install downloads about 500 MB of voices from Hugging Face. The program runs only while a bot speaks. It says the first sentences, up to about 360 characters, without tables and code, and money, times, dates and numbers as words, because the model reads `₹4,250` as dollars. Right-click the notch to pick another voice for a bot.
 
@@ -119,5 +129,6 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-22: an attached file is copied at once, not linked, because a dragged screenshot is a temporary file. The bot gets a path and not the picture itself, the same as a file in Slack, so it opens only what it needs.
 - 2026-12-23: the sidebar reads `.bar.json` every second and does not wait for a file-change event. When a build writes thousands of files, macOS delivers those events minutes late, and the faces kept an old unread number and a "working" dot.
 - 2026-12-23: the notch is its own app, because Herdr's window is often behind other work and a mod cannot draw outside it.
-- 2026-12-23: the voice speaks only on a click, because messages hold customer details and the Mac may be in a meeting.
+- 2026-12-23: the voice speaks only on a click or to someone who just talked to it, because messages hold customer details and the Mac may be in a meeting.
+- 2026-12-23: Control and Option are the talk keys, because Wispr Flow uses fn, and fn with Control. The app reads the state of the keys 20 times a second, which needs no permission; a real key listener needs access to all typing.
 - 2026-12-23: Pocket TTS, not the Mac's voices or Kokoro. macOS gives an app only its basic Indian English voice, which sounds bad. On an M3 Pro, Pocket has a short sentence ready in 0.8 s from a cold start and needs no Python; Kokoro needed 2.1 s for one with its model already loaded.

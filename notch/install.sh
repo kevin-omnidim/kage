@@ -14,11 +14,13 @@ curl -fsSL -o "$work/voice.tar.gz" "https://github.com/kyutai-labs/pocket-tts/re
 echo "$sum  $work/voice.tar.gz" | shasum -a 256 -c -
 tar xzf "$work/voice.tar.gz" -C "$work"
 cp "$work/$voice/pocket-tts" "$app/Contents/Resources/"
-swiftc -O -o "$app/Contents/MacOS/KageNotch" ./*.swift
+swiftc -O -target "$(uname -m)-apple-macosx26.0" -o "$app/Contents/MacOS/KageNotch" ./*.swift
 "$app/Contents/MacOS/KageNotch" --check
 cp Info.plist "$app/Contents/"
 sips -s format icns -z 512 512 ../docs/brand/icon-mac.png --out "$app/Contents/Resources/AppIcon.icns" >/dev/null
-for v in $("$app/Contents/MacOS/KageNotch" --voices); do "$app/Contents/Resources/pocket-tts" generate --quiet --voice "$v" --text "Hello." --output-path "$work/hello.wav" || echo "The voice $v is not ready: run this again when you are online"; done
+say="$app/Contents/Resources/pocket-tts"
+export say work
+"$app/Contents/MacOS/KageNotch" --voices | tr ' ' '\n' | xargs -P 4 -I{} sh -c '"$say" generate --quiet --voice {} --text "Hello." --output-path "$work/{}.wav" || echo "The voice {} is not ready: run this again when you are online"'
 codesign --force --sign - "$app/Contents/Resources/pocket-tts"
 codesign --force --sign - "$app"
 pkill -f "$to/Contents/MacOS/KageNotch" && sleep 1 || true

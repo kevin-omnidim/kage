@@ -3,7 +3,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-if CommandLine.arguments.contains("--check") { checkNumbers(); checkWords(); exit(0) }
+if CommandLine.arguments.contains("--check") { checkKeys(); checkNumbers(); checkWords(); exit(0) }
 
 if CommandLine.arguments.contains("--voices") { print(VOICES.joined(separator: " ")); exit(0) }
 
@@ -17,6 +17,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
   let notch = Notch()
   let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "watching for bot messages")
   let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  var keys = TalkKeys()
   var watching: Set<AnyCancellable> = [], shrink: Task<Void, Never>?
 
   func applicationDidFinishLaunching(_: Notification) {
@@ -51,7 +52,19 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
       try? SMAppService.mainApp.register()
     }
     Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.notch.tick() } }
+    Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.readKeys() } }
+    notch.pointed = { [weak self] in self.map { $0.panel.frame.contains(NSEvent.mouseLocation) } ?? false }
     notch.tick()
+  }
+
+  func readKeys() {
+    let state = CGEventSourceStateID.combinedSessionState
+    switch keys.read(CGEventSource.flagsState(state), typed: CGEventSource.counterForEventType(state, eventType: .keyDown), at: ProcessInfo.processInfo.systemUptime) {
+    case .start: notch.listen()
+    case .send: notch.stopListening()
+    case .cancel: notch.cancelListening()
+    case .none: break
+    }
   }
 
   func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -91,6 +104,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
       item.submenu = voices
     }
     menu.addItem(.separator())
+    menu.addItem(withTitle: "Hold Control + Option to Talk", action: nil, keyEquivalent: "")
     let login = menu.addItem(withTitle: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
     login.target = self
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off

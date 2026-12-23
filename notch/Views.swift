@@ -17,6 +17,7 @@ struct NotchView: View {
         VStack(spacing: 0) {
           wings.frame(height: n.notch.height)
           if n.mode == .peek { peek.transition(.opacity) }
+          if n.mode == .listen { Heard(n: n, ear: n.ear).transition(.opacity) }
           if n.mode == .card { CardView(n: n, voice: n.voice).transition(.opacity) }
         }
       }
@@ -24,7 +25,7 @@ struct NotchView: View {
     .frame(width: n.size.width, height: n.size.height, alignment: .top)
     .clipShape(Hanging(radius: n.mode == .card ? 24 : n.mode == .peek ? 18 : 10))
     .contentShape(Rectangle())
-    .onTapGesture { if n.mode == .small || n.mode == .peek { n.open(n.shown) } }
+    .onTapGesture { if [.small, .peek, .wait].contains(n.mode) { n.open(n.shown) } }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .preferredColorScheme(.dark)
   }
@@ -34,10 +35,10 @@ struct NotchView: View {
       HStack {
         Face(look: n.look(n.shown), size: 22).frame(width: 42)
         Spacer()
-        Text(n.chat?.waiting == true ? "!" : "\(max(n.unread, 1))").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
-          .frame(minWidth: 18, minHeight: 18).background(n.chat?.waiting == true ? amber : blue, in: Capsule()).frame(width: 42)
+        if n.mode == .listen { Bars(ear: n.ear).frame(width: 42) } else if n.mode == .wait { Dots().frame(width: 42) } else { Text(n.chat?.waiting == true ? "!" : "\(max(n.unread, 1))").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+          .frame(minWidth: 18, minHeight: 18).background(n.chat?.waiting == true ? amber : blue, in: Capsule()).frame(width: 42) }
       }
-      .accessibilityElement(children: .ignore).accessibilityLabel("\(n.title(n.shown)) has something for you").accessibilityAddTraits(.isButton)
+      .accessibilityElement(children: .ignore).accessibilityLabel(n.mode == .listen ? "Listening for \(n.title(n.shown))" : n.mode == .wait ? "\(n.title(n.shown)) is thinking" : "\(n.title(n.shown)) has something for you").accessibilityAddTraits(.isButton)
     } else { Color.clear }
   }
 
@@ -48,6 +49,37 @@ struct NotchView: View {
       Spacer(minLength: 0)
     }
     .font(.system(size: 13)).padding(.horizontal, 18).frame(height: 40)
+  }
+}
+
+private struct Heard: View {
+  @ObservedObject var n: Notch
+  @ObservedObject var ear: Ear
+  var body: some View {
+    HStack(spacing: 8) {
+      Text(n.title(n.shown)).fontWeight(.semibold)
+      Text(n.note ?? (ear.heard.isEmpty ? "Listening" : ear.heard)).foregroundStyle(n.note != nil ? amber : ear.heard.isEmpty ? dim : .white.opacity(0.9)).lineLimit(1).truncationMode(.head)
+      Spacer(minLength: 0)
+    }
+    .font(.system(size: 13)).padding(.horizontal, 18).frame(height: 40)
+  }
+}
+
+private struct Bars: View {
+  @ObservedObject var ear: Ear
+  var body: some View {
+    HStack(spacing: 3) {
+      ForEach(0..<4) { i in Capsule().fill(.white).frame(width: 3, height: 4 + 13 * ear.level * [0.6, 1, 0.8, 0.5][i]) }
+    }
+    .frame(height: 18).animation(.easeOut(duration: 0.1), value: ear.level)
+  }
+}
+
+private struct Dots: View {
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 0.35)) { t in
+      HStack(spacing: 4) { ForEach(0..<3) { i in Circle().fill(.white.opacity(Int(t.date.timeIntervalSinceReferenceDate / 0.35) % 3 == i ? 0.95 : 0.35)).frame(width: 5, height: 5) } }
+    }
   }
 }
 
