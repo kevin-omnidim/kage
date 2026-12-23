@@ -82,6 +82,7 @@ private func listen(_ engine: AVAudioEngine, _ level: @escaping @Sendable (Doubl
       throw Refused(errorDescription: "Allow the microphone, then hold the keys again.")
     default: throw Refused(errorDescription: "Turn on the microphone for Kage Notch in System Settings, Privacy.")
     }
+    cancel()
     heard = ""; level = 0
     let engine = AVAudioEngine()
     let (sound, feed) = try listen(engine) { l in DispatchQueue.main.async { MainActor.assumeIsolated { self.level = l } } }
@@ -90,7 +91,9 @@ private func listen(_ engine: AVAudioEngine, _ level: @escaping @Sendable (Doubl
   }
 
   func finish() async throws -> String {
+    let mine = engine
     try? await Task.sleep(for: .milliseconds(200))
+    if engine !== mine { return "" }
     let words = writing
     close()
     return try await words?.value ?? ""

@@ -12,20 +12,22 @@ struct NotchView: View {
   @ObservedObject var n: Notch
   var body: some View {
     ZStack(alignment: .top) {
-      Hanging(radius: n.mode == .card ? 24 : n.mode == .peek ? 18 : 10).fill(.black)
+      Hanging(radius: n.mode == .card ? 24 : [.peek, .sent, .say, .listen].contains(n.mode) ? 18 : 10).fill(.black)
       if n.mode != .hidden {
         VStack(spacing: 0) {
           wings.frame(height: n.notch.height)
           if n.mode == .peek { peek.transition(.opacity) }
+          if n.mode == .sent { sent.transition(.opacity) }
+          if n.mode == .say { Saying(n: n, voice: n.voice).transition(.opacity) }
           if n.mode == .listen { Heard(n: n, ear: n.ear).transition(.opacity) }
           if n.mode == .card { CardView(n: n, voice: n.voice).transition(.opacity) }
         }
       }
     }
     .frame(width: n.size.width, height: n.size.height, alignment: .top)
-    .clipShape(Hanging(radius: n.mode == .card ? 24 : n.mode == .peek ? 18 : 10))
+    .clipShape(Hanging(radius: n.mode == .card ? 24 : [.peek, .sent, .say, .listen].contains(n.mode) ? 18 : 10))
     .contentShape(Rectangle())
-    .onTapGesture { if [.small, .peek, .wait].contains(n.mode) { n.open(n.shown) } }
+    .onTapGesture { n.clicked() }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .preferredColorScheme(.dark)
   }
@@ -33,13 +35,22 @@ struct NotchView: View {
   @ViewBuilder private var wings: some View {
     if n.mode != .card {
       HStack {
-        Face(look: n.look(n.shown), size: 22).frame(width: 42)
+        Talking(n: n, voice: n.voice).frame(width: 42)
         Spacer()
-        if n.mode == .listen { Bars(ear: n.ear).frame(width: 42) } else if n.mode == .wait { Dots().frame(width: 42) } else { Text(n.chat?.waiting == true ? "!" : "\(max(n.unread, 1))").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+        if n.mode == .listen { Bars(ear: n.ear).frame(width: 42) } else if n.mode == .sent { Dots().frame(width: 42) } else if n.mode == .wait { Waited(since: n.asked ?? 0).frame(width: 42) } else if n.mode == .say { Color.clear.frame(width: 42, height: 1) } else { Text(n.chat?.waiting == true ? "!" : "\(max(n.unread, 1))").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
           .frame(minWidth: 18, minHeight: 18).background(n.chat?.waiting == true ? amber : blue, in: Capsule()).frame(width: 42) }
       }
-      .accessibilityElement(children: .ignore).accessibilityLabel(n.mode == .listen ? "Listening for \(n.title(n.shown))" : n.mode == .wait ? "\(n.title(n.shown)) is thinking" : "\(n.title(n.shown)) has something for you").accessibilityAddTraits(.isButton)
+      .accessibilityElement(children: .ignore).accessibilityLabel(n.mode == .listen ? "Listening for \(n.title(n.shown))" : [.sent, .wait].contains(n.mode) ? "\(n.title(n.shown)) is thinking" : "\(n.title(n.shown)) has something for you").accessibilityAddTraits(.isButton)
     } else { Color.clear }
+  }
+
+  private var sent: some View {
+    HStack(spacing: 8) {
+      Text("You").fontWeight(.semibold)
+      Text(n.topic ?? "").foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+      Spacer(minLength: 0)
+    }
+    .font(.system(size: 13)).padding(.horizontal, 18).frame(height: 40)
   }
 
   private var peek: some View {
@@ -49,6 +60,46 @@ struct NotchView: View {
       Spacer(minLength: 0)
     }
     .font(.system(size: 13)).padding(.horizontal, 18).frame(height: 40)
+  }
+}
+
+private struct Talking: View {
+  let n: Notch
+  @ObservedObject var voice: Voice
+  var body: some View { Face(look: n.look(voice.now?.who ?? n.shown), size: 22, talking: voice.now != nil) }
+}
+
+private struct Waited: View {
+  let since: Double
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { t in
+      let s = max(0, Int(t.date.timeIntervalSince1970 - since / 1000))
+      if s < 10 { Dots() } else { Text(String(format: "%d:%02d", s / 60, s % 60)).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(dim) }
+    }
+  }
+}
+
+private struct Saying: View {
+  @ObservedObject var n: Notch
+  @ObservedObject var voice: Voice
+  private let last = State(initialValue: "")
+  private var who: String { n.title(voice.now?.who ?? n.shown) }
+  private var about: String { [n.topic, n.asked.map { ago(Date().timeIntervalSince1970 - $0 / 1000) }].compactMap { $0 }.joined(separator: " · ") }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 6) {
+        Text(who).fontWeight(.semibold).foregroundStyle(["bad", "urgent"].contains(n.tone) ? amber : .white)
+        Text(about).foregroundStyle(dim).lineLimit(1)
+        Spacer(minLength: 0)
+        if !voice.speaking { Text("Hold ⌃⌥ to answer").foregroundStyle(dim).fixedSize() }
+      }
+      .font(.system(size: 11))
+      Text(voice.problem ?? last.wrappedValue).font(.system(size: 14)).foregroundStyle(voice.problem == nil ? .white.opacity(0.95) : amber).lineLimit(3).contentTransition(.opacity)
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 20).padding(.top, 8).frame(height: 86).frame(maxWidth: .infinity, alignment: .leading)
+    .onChange(of: voice.now, initial: true) { _, now in if let now { withAnimation(.easeOut(duration: 0.2)) { last.wrappedValue = withoutTags(now.text) } } }
+    .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
   }
 }
 
@@ -117,9 +168,9 @@ private struct CardView: View {
 
   private var header: some View {
     HStack(spacing: 10) {
-      Face(look: n.look(n.shown), size: 34, talking: voice.speaking)
+      Face(look: n.look(voice.now?.who ?? n.shown), size: 34, talking: voice.now != nil)
       VStack(alignment: .leading, spacing: 1) {
-        Text(n.title(n.shown)).font(.system(size: 14, weight: .semibold))
+        Text(n.title(voice.now?.who ?? n.shown)).font(.system(size: 14, weight: .semibold))
         Text(status).font(.system(size: 11)).foregroundStyle(card == nil ? dim : amber).lineLimit(1)
       }
       Spacer()

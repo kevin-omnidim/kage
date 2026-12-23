@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { EFFORTS, MODELS } from '../core/config.ts'
 import type { AppCard, ChatEntry } from '../core/app-contract.ts'
 import { chatView, type ChatView } from '../core/bot-screen.ts'
-import { botKey, botOf, filesOf, roomKey, type Found, type Said } from '../core/bots.ts'
+import { botKey, botOf, filesOf, roomKey, type Found, type Said, forEar } from '../core/bots.ts'
 import { filesFolderName } from '../core/conversations.ts'
 import { addFile, clipboardFile, type Added } from '../runtime/saved-files.ts'
 import { withoutInvisible } from '../core/gate.ts'
@@ -62,7 +62,7 @@ async function botNow() {
 async function roomNow(): Promise<ChatView & { state: string; total: number }> {
   const r = await ask<Room>({ type: 'bot', action: 'read', name })
   const h = await history({ last })
-  return { ...joined(h, r.lines.map(l => ({ by: l.who === 'owner' ? 'you' : l.who, text: l.text, at: l.at, ...filesOf(l.files) }))), state: r.speaking ? 'working' : 'idle', ...r.speaking && { doing: `${r.speaking} is thinking` } }
+  return { ...joined(h, r.lines.map(l => ({ by: l.who === 'owner' ? 'you' : l.who, at: l.at, ...forEar(l.text), ...filesOf(l.files) }))), state: r.speaking ? 'working' : 'idle', ...r.speaking && { doing: `${r.speaking} is thinking` } }
 }
 const roomRan = new Map<string, Ran | undefined>()
 async function minds() {
@@ -73,7 +73,7 @@ async function minds() {
 async function now() {
   const chat = { ...await (room ? roomNow() : botNow()), minds: await minds() }
   const card = (await ask<{ rows: AppCard[] }>({ type: 'cards' })).rows.find(c => mine(c.key))
-  const view = { ...chat, lines: chat.lines.map(l => ({ ...l, text: clean(l.text), ...l.files && { files: l.files.map(f => ({ ...f, ...f.ref && { path: join(FILES, f.ref) } })) } })), ...card && { card: { id: card.id, title: clean(card.title), preview: clean(card.preview) } } }
+  const view = { ...chat, lines: chat.lines.map(l => ({ ...l, text: clean(l.text), ...l.say && { say: l.say.map(a => ({ ...a, text: clean(a.text), ...a.topic && { topic: clean(a.topic) } })) }, ...l.files && { files: l.files.map(f => ({ ...f, ...f.ref && { path: join(FILES, f.ref) } })) } })), ...card && { card: { id: card.id, title: clean(card.title), preview: clean(card.preview) } } }
   return { rev: createHash('sha1').update(JSON.stringify(view)).digest('hex').slice(0, 12), ...view }
 }
 

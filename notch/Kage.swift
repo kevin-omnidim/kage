@@ -14,7 +14,7 @@ struct Chat: Decodable, Equatable, Identifiable {
 }
 struct Bar: Decodable { let bots: [Chat]; let rooms: [Chat] }
 
-struct Line: Decodable, Equatable { let by: String; let text: String; let at: Double }
+struct Line: Decodable, Equatable { let by: String; let text: String; let at: Double; var say: [Aloud]? = nil }
 struct Card: Decodable, Equatable { let id: String; let title: String; let preview: String }
 struct Page: Decodable { let rev: String; let lines: [Line]; let state: String; let doing: String?; let card: Card? }
 
@@ -30,6 +30,10 @@ enum Kage {
   static func chats() -> [Chat]? {
     guard let data = FileManager.default.contents(atPath: "\(dir)/bots/.bar.json"), let bar = try? JSONDecoder().decode(Bar.self, from: data) else { return nil }
     return bar.bots.sorted { $0.name == "soul" && $1.name != "soul" } + bar.rooms
+  }
+
+  static func words() -> [String] {
+    ((try? String(contentsOfFile: "\(dir)/bots/words.txt", encoding: .utf8)) ?? "").split(separator: "\n").prefix(200).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
   }
 
   static func herdrLooks() -> [String: Int] {

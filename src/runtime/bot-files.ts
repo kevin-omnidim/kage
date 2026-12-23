@@ -3,6 +3,7 @@ import { BOT_NAME, botFile, changeBot, parseBot, type Bot, type BotChange } from
 
 export const botsDir = (dir: string) => `${dir}/bots`
 export const sharedFile = (dir: string) => `${botsDir(dir)}/shared.md`
+export const wordsFile = (dir: string) => `${botsDir(dir)}/words.txt`
 export const readShared = (dir: string) => { try { return readFileSync(sharedFile(dir), 'utf8') } catch { return '' } }
 
 export function readBots(dir: string): { bots: Bot[]; errors: string[] } {

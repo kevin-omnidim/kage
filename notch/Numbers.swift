@@ -24,7 +24,8 @@ private func swap(_ s: String, _ pattern: String, _ with: ([String]) -> String?)
 func numbersInWords(_ text: String) -> String {
   let scale = ["k": " thousand", "K": " thousand", "M": " million", "L": " lakh", "Cr": " crore"]
   let units = ["ms": "milliseconds", "s": "seconds", "min": "minutes", "h": "hours", "GB": "gigabytes", "MB": "megabytes"]
-  var s = swap(text, "\\b(\\d{4})-(\\d{2})-(\\d{2})\\b") { p in
+  let digits = String(text.map { c in c.isASCII ? c : c.wholeNumberValue.flatMap { $0 < 10 ? Character(String($0)) : nil } ?? c })
+  var s = swap(digits, "\\b(\\d{4})-(\\d{2})-(\\d{2})\\b") { p in
     guard let m = Int(p[2]), (1...12).contains(m) else { return nil }
     return "\(spell(String(Int(p[3])!))) \(months[m - 1])"
   }
@@ -51,5 +52,6 @@ func checkNumbers() {
     ("PR #943 is 12.5% done", "PR number nine hundred forty-three is twelve point five percent done"), ("0.4 s, 15.6k calls", "zero point four seconds, fifteen point six thousand calls"),
     ("on 2026-12-22 at 18:05 IST", "on twenty-two December at six oh five PM IST"), ("14:00", "two PM"), ("at 9:30 am", "at nine thirty AM"),
     ("2-3 days", "two to three days"), ("id 270984123", "id two seven zero nine eight four one two three"), ("GPT-4o and v2", "GPT-4o and v2"), ("20 of 20.", "twenty of twenty."),
+    ("call ९८७६५४३ at १८:०५", numbersInWords("call 9876543 at 18:05")),
   ] { let got = numbersInWords(from); precondition(got == to, "\(from) -> \(got)") }
 }

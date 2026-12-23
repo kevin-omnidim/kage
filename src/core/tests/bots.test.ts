@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { botFile, botKey, botOf, botPlace, isSilent, mailTask, MAX_HOPS, parseBot, roomKey, sendRefusal, type Mail } from '../bots.ts'
+import { forEar, botFile, botKey, botOf, botPlace, isSilent, mailTask, MAX_HOPS, parseBot, roomKey, sendRefusal, type Mail } from '../bots.ts'
 import { sessionKey } from '../conversations.ts'
 import { askedByOwner, senderOf } from '../gate.ts'
 import { rotateDue } from '../thread-rotate.ts'
@@ -82,4 +82,11 @@ test('while a bot works, the view names the step it waits for, not the last one 
   assert.deepEqual(chatView(entries, true), { lines: [{ by: 'you', text: 'why?', at }], doing: 'Search the logs', since: at + 1 })
   assert.equal(chatView([...entries, done('a')], true).doing, 'Read the docs')
   assert.equal(chatView(entries, false).doing, undefined)
+})
+
+test('a line for the ear is kept apart from the text for reading', () => {
+  assert.deepEqual(forEar('🔊 good | the big switch | [chuckle] It is live. Shall I tell them?\n\nIt went live at 3.'), { text: 'It went live at 3.', say: [{ tone: 'good', topic: 'the big switch', text: '[chuckle] It is live. Shall I tell them?' }] })
+  assert.deepEqual(forEar('🔊 @forge plain | hello | Hi, I am Dev.\n🔊 @atlas good || Hi [laugh] there.'), { text: 'Hi, I am Dev.\n\nHi there.', say: [{ who: 'forge', tone: 'plain', topic: 'hello', text: 'Hi, I am Dev.' }, { who: 'atlas', tone: 'good', text: 'Hi [laugh] there.' }] })
+  assert.deepEqual(forEar('🔊 It works | now'), { text: 'now', say: [{ tone: 'plain', text: 'now' }] })
+  assert.deepEqual(forEar('No line. | a | b |'), { text: 'No line. | a | b |' })
 })

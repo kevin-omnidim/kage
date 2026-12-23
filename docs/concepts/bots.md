@@ -26,22 +26,40 @@ Kage Notch is a small Mac app, apart from Herdr, so it works over any app and in
 - **Quiet:** with nothing new you see only the notch. On a screen without one, it hangs from the top edge.
 - **A bot has something:** its face and one line show for 8 seconds, then a small face and the number of unread messages stay until you read them, here or in Herdr. It never takes the keyboard by itself.
 - **A click** opens the message, marks it read, and the bot says it. The square stops the voice, the speaker says it again.
-- **In the open card** you can answer, press Yes or No on an approval, switch to another waiting bot by its face, or open the whole chat in Herdr. A click outside, Escape or the cross closes it. A text you did not send stays until the app quits.
+- **In the open card** you can answer, press Yes or No on an approval, switch to another waiting bot by its face, or open the whole chat in Herdr. A click outside while the bot still speaks folds the card and the voice goes on; Escape or the cross closes it. A text you did not send stays until the app quits.
 - **Open the app again** (Spotlight, "Kage Notch") to talk to a bot when nothing is waiting.
 
-**Talk to it:** hold Control and Option, speak, and let go. Your words show while you speak, go to Soul at once (or to the bot whose card is open), and the answer is spoken. Three dots mean it is at work; click them to see the chat. The card closes 10 seconds after the voice ends, unless the pointer is on it, a card waits for your yes, or you started to type. Hold the keys again to go on, also while the bot speaks: it stops and listens.
+**Talk to it:** hold Control and Option, speak, and let go. A soft tick, and your words show for 4 seconds; then a small face with a clock waits with you. They go to Soul (or to the bot whose card is open). Hold the keys again to go on, also while the bot speaks: it stops and listens.
+
+**How the answer comes back** depends on how long it took, because after a while you do other work and have forgotten the question:
+
+| When | What happens |
+|---|---|
+| Within 20 seconds | The card opens and the bot answers at once |
+| Later | It waits until you stop typing for 2 seconds (20 seconds at most). Two notes, then the bot opens with the subject: "Hey Ana, I'm back! A few minutes ago you asked me about the big switch." The words show under the notch as they are said; click them for the whole chat |
+| You were away for 2 minutes | It waits for you: "Welcome back, Ana. While you were away, I got you an answer about the big switch." |
+| Bad news | One low note, an amber name, a level voice, no cheerful opener |
+| Urgent | Two low notes, and it does not wait for you to stop typing |
+| Another app uses the microphone | Nothing is said, urgent or not. The face waits at the notch, and the bot speaks when the call is over. If a call starts while it speaks, it stops and says it again afterwards. A click on the face still speaks |
+
+It closes 10 seconds after the voice ends, unless the pointer is on it, a card waits for your yes, you started to type, or nobody touched the Mac for 30 seconds: then it stays until you are back. If you talk again before you heard an answer, that answer stays in the next card.
+
+**The line for the ear:** a bot answers a spoken message with a line that starts with 🔊, as `🔊 tone | topic | words`: at most 45 words with the result, the risk and the question. The Mac says that line, and the chat shows only the text under it. The tone is `good`, `plain`, `bad` or `urgent`. `🔊 @forge good | topic | words` is said in the voice and with the face of that bot, so a bot that did the work reports it itself, and several lines make a conversation. Without such a line the first sentences of the answer are said. The rule is in `botPrompt` (`src/core/bots.ts`), the reading of it in `forEar`, the openers and waiting times in `notch/Aloud.swift`.
 
 - Pressing another key while you hold them cancels, so shortcuts with Control and Option still work.
 - macOS writes the words down on the Mac, in its mixed Indian languages mode (English, Hindi and more in one sentence) where it has one. The sound is not kept and does not leave the Mac. The first time it may download the language.
 - The message starts with 🎙, which tells the bot that names and numbers can be misheard: it repeats what it understood before a step that cannot be undone. An approval card still needs a click.
-- For 30 minutes after you talked, later messages of that bot are spoken too, such as the result of work it gave to another bot. Not while another app uses the microphone: then they only show, so a call is not disturbed.
+- For 30 minutes after you talked, later messages of that bot are spoken too, such as the result of work it gave to another bot.
+- Names it should know go in `~/.config/kage/bots/words.txt`, one per line. The bots add a name there when it came out wrong.
 - macOS asks once for the microphone, and again after each update, because the app is not signed by a paid developer account.
 
 Apart from that, nothing is spoken without a click.
 
-**The voice** is [Pocket TTS](https://github.com/kyutai-labs/pocket-tts), which runs on the Mac: no message leaves it. The first install downloads about 500 MB of voices from Hugging Face. The program runs only while a bot speaks. It says the first sentences, up to about 360 characters, without tables and code, and money, times, dates and numbers as words, because the model reads `₹4,250` as dollars. Right-click the notch to pick another voice for a bot.
+**The voice** is [Chatterbox Turbo](https://huggingface.co/mlx-community/chatterbox-turbo-4bit) (MIT), which can laugh, chuckle and sigh, and runs on the Mac: no message leaves it. For good news it copies a lively recording of the same voice, which the Mac makes once for each voice; for everything else the plain one. It starts when you press the keys, takes about 1.5 GB of memory, and quits 3 minutes after the last word. The first words come about 1.5 seconds after the notes. The speakers are from [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) (VCTK, CC BY 4.0, and CC0 donations). It needs Apple Silicon and [uv](https://docs.astral.sh/uv); the installer puts it in `~/Library/Application Support/Kage Notch` and downloads about 1 GB.
 
-**Change it:** the code is in `notch/`; run `notch/install.sh` after an edit. **Check it:** `"$HOME/Applications/Kage Notch.app/Contents/MacOS/KageNotch" --check` prints `ok`. **Remove it:** turn off "Open at Login" in its menu, quit it, and delete `~/Applications/Kage Notch.app`.
+When it is not there, fails, or memory is critically short, [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) speaks instead, clear but flat. Money, times, dates and numbers are said as words, because the models misread them. Right-click the notch to pick another voice for a bot; Arjun, Kabir and Meera have Indian accents.
+
+**Change it:** the code is in `notch/`; run `notch/install.sh` after an edit. **Check it:** `"$HOME/Applications/Kage Notch.app/Contents/MacOS/KageNotch" --check` prints `ok`. **Remove it:** turn off "Open at Login" in its menu, quit it, and delete `~/Applications/Kage Notch.app` and `~/Library/Application Support/Kage Notch`. The models are in the Hugging Face cache, `~/.cache/huggingface/hub` (`mlx-community--chatterbox-turbo-4bit`, `kyutai--tts-voices`, `kyutai--pocket-tts-without-voice-cloning`).
 
 ## Its files
 
@@ -128,6 +146,9 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-22: each chat has its own record, apart from Claude Code's transcript. The window read the last 1 MB of the transcript, and one screenshot in it hid all older messages; after a sum-up the bot had to look for the owner's words between megabytes of tool output. Search is plain words over that file, with no index: a year of chat is a few megabytes.
 - 2026-12-22: an attached file is copied at once, not linked, because a dragged screenshot is a temporary file. The bot gets a path and not the picture itself, the same as a file in Slack, so it opens only what it needs.
 - 2026-12-23: the sidebar reads `.bar.json` every second and does not wait for a file-change event. When a build writes thousands of files, macOS delivers those events minutes late, and the faces kept an old unread number and a "working" dot.
+- 2026-12-23: a late answer opens with who, when and what you asked, and waits for a pause in your typing. The owner had forgotten the question by the time the answer came. People also wait for a good moment, unless it is urgent ([Edwards et al., 2021](https://arxiv.org/abs/2106.02077)). The rules are fixed and few, because an agent that adapted its interruptions was liked less than one that did not ([2024 study](https://arxiv.org/abs/2405.07528)).
+- 2026-12-23: the bot writes what is said apart from what is read, because the first sentences of a long text lost the risk and the question at its end, and only the bot knows how the news feels.
+- 2026-12-23: Chatterbox Turbo instead of Pocket TTS, for emotion. Not Kitten TTS 2 (licence limited by revenue) and not the Expresso recordings (not for commercial use).
 - 2026-12-23: the notch is its own app, because Herdr's window is often behind other work and a mod cannot draw outside it.
 - 2026-12-23: the voice speaks only on a click or to someone who just talked to it, because messages hold customer details and the Mac may be in a meeting.
 - 2026-12-23: Control and Option are the talk keys, because Wispr Flow uses fn, and fn with Control. The app reads the state of the keys 20 times a second, which needs no permission; a real key listener needs access to all typing.

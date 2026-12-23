@@ -3,7 +3,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-if CommandLine.arguments.contains("--check") { checkKeys(); checkNumbers(); checkWords(); exit(0) }
+if CommandLine.arguments.contains("--check") { checkKeys(); checkNumbers(); checkAloud(); checkWords(); exit(0) }
 
 if CommandLine.arguments.contains("--voices") { print(VOICES.joined(separator: " ")); exit(0) }
 
@@ -41,7 +41,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
     NSApp.mainMenu = editMenu()
     notch.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.place() } }.store(in: &watching)
     NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in self?.place() }.store(in: &watching)
-    NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in if self?.notch.mode == .card { self?.notch.close() } }
+    NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.notch.clickedAway() }
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       guard e.keyCode == 53, self?.notch.mode == .card else { return e }
       self?.notch.close()
@@ -95,7 +95,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
     menu.removeAllItems()
     for c in notch.chats where c.members == nil {
       let item = menu.addItem(withTitle: "\(c.title)'s Voice", action: nil, keyEquivalent: ""), voices = NSMenu()
-      for name in VOICES {
+      for name in notch.voice.voices {
         let one = voices.addItem(withTitle: name.split(separator: "_").map(\.capitalized).joined(separator: " "), action: #selector(pickVoice), keyEquivalent: "")
         one.target = self
         one.representedObject = [c.id, name]
@@ -111,7 +111,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
     menu.addItem(withTitle: "Quit Kage Notch", action: #selector(NSApplication.terminate), keyEquivalent: "")
   }
   @objc func pickVoice(_ item: NSMenuItem) { if let p = item.representedObject as? [String] { notch.pick(p[1], for: p[0]) } }
-  func applicationWillTerminate(_: Notification) { notch.voice.stop() }
+  func applicationWillTerminate(_: Notification) { notch.voice.quit() }
   @objc func toggleLogin() {
     if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() } else { try? SMAppService.mainApp.register() }
   }

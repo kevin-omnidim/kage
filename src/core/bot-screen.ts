@@ -1,14 +1,14 @@
 import type { ChatEntry } from './app-contract.ts'
-import { isSilent, type Said as Kept, type SaidFile } from './bots.ts'
+import { forEar, isSilent, type Aloud, type Said as Kept, type SaidFile } from './bots.ts'
 
-export type Said = { by: 'you' | 'bot' | 'wake' | 'step'; text: string; at: number; files?: SaidFile[] }
+export type Said = { by: 'you' | 'bot' | 'wake' | 'step'; text: string; at: number; files?: SaidFile[]; say?: Aloud[] }
 export type ChatView = { lines: Kept[]; doing?: string; since?: number }
 
 export function botScreen() {
   let woke: { text: string; at: number } | undefined, draft: typeof woke
   const typed: string[] = []
   const settle = (): Said[] => {
-    const out: Said[] = draft === undefined || isSilent(draft.text) ? [] : [{ by: 'wake', ...woke! }, { by: 'bot', ...draft }]
+    const out: Said[] = draft === undefined || isSilent(draft.text) ? [] : [{ by: 'wake', ...woke! }, { by: 'bot', at: draft.at, ...forEar(draft.text) }]
     woke = draft = undefined
     return out
   }
@@ -25,7 +25,7 @@ export function botScreen() {
           else out.push({ by: 'you', text: e.text, at: e.at, ...e.files?.length && { files: e.files.map(({ name, ref }) => ({ name, ...ref && { ref } })) } })
         } else if (e.kind === 'wake') { out.push(...settle()); woke = { text: e.text.split('\n')[0]!, at: e.at } }
         else if (e.kind === 'note' || e.kind === 'reply') {
-          if (woke === undefined) out.push({ by: 'bot', text: e.text, at: e.at })
+          if (woke === undefined) out.push({ by: 'bot', at: e.at, ...forEar(e.text) })
           else draft = { text: e.text, at: e.at }
         } else if (e.kind === 'step' && woke !== undefined) draft = undefined
         else if (e.kind === 'step') out.push({ by: 'step', text: e.title || e.tool, at: e.at })

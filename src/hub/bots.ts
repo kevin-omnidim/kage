@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import type { ChatCursor, ChatEntry } from '../core/app-contract.ts'
 import { newRoom, ownerSays, giveTurn, spoke, type Room } from '../core/bot-rooms.ts'
-import { BOT_NAME, botKey, filesOf, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, searchText, sendRefusal, findSaid, type Mail, type Mind } from '../core/bots.ts'
+import { BOT_NAME, botKey, filesOf, forEar, botOf, botPlace, botPrompt, HEARTBEAT, isSilent, mailTask, roomKey, roomLines, searchText, sendRefusal, findSaid, type Mail, type Mind } from '../core/bots.ts'
 import { chatView } from '../core/bot-screen.ts'
 import type { Ran } from '../core/chat.ts'
 import { MAX_FILES } from '../core/slack-files.ts'
 import type { Conversation, Lane } from '../core/conversations.ts'
 import type { Delivery } from '../core/sessions.ts'
 import type { Task } from '../core/task.ts'
-import { botsDir, editBot, readBots, readShared, sharedFile, writeBar } from '../runtime/bot-files.ts'
+import { botsDir, editBot, readBots, readShared, sharedFile, wordsFile, writeBar } from '../runtime/bot-files.ts'
 import { chatFile, keepLines, readKept, roomFile } from '../runtime/bot-log.ts'
 import { log } from '../runtime/log.ts'
 import type { Store } from '../runtime/store.ts'
@@ -40,7 +40,7 @@ export const save = (b: Bots) => b.o.store.save('bots', b.state)
 
 export function news(b: Bots, chat: string, text: string) {
   if (Date.now() - (b.watched.get(chat) ?? 0) <= WATCHED) return
-  b.state.news = { ...b.state.news, [chat]: text.replace(/\s+/g, ' ').trim().slice(0, 140) }
+  b.state.news = { ...b.state.news, [chat]: forEar(text).text.replace(/\s+/g, ' ').trim().slice(0, 140) }
   b.state.unread = { ...b.state.unread, [chat]: (b.state.unread?.[chat] ?? 0) + 1 }
 }
 function watch(b: Bots, chat: string) {
@@ -52,7 +52,7 @@ function watch(b: Bots, chat: string) {
 }
 
 function keepRoom(b: Bots, name: string) {
-  keepLines(roomFile(b.o.dir, name), (b.state.rooms[name]?.log ?? []).map(l => ({ by: l.who === 'owner' ? 'you' : l.who, text: l.text, at: l.at, ...filesOf(l.files) })))
+  keepLines(roomFile(b.o.dir, name), (b.state.rooms[name]?.log ?? []).map(l => ({ by: l.who === 'owner' ? 'you' : l.who, at: l.at, ...forEar(l.text), ...filesOf(l.files) })))
 }
 
 function firstRead(b: Bots, key: string): Page | undefined {
@@ -111,7 +111,7 @@ function drawBar(b: Bots) {
 
 function answer(b: Bots, m: Mail, text: string, now: number) {
   b.state.mail = b.state.mail.filter(x => x.id !== m.id)
-  if (m.kind === 'room') { const r = b.state.rooms[m.from]; if (r) { spoke(r, m.to, text, now); if (r.log.at(-1)?.who === m.to && text.trim()) news(b, `#${m.from}`, `${m.to}: ${text}`) } }
+  if (m.kind === 'room') { const r = b.state.rooms[m.from]; if (r) { spoke(r, m.to, text, now); if (r.log.at(-1)?.who === m.to && text.trim()) news(b, `#${m.from}`, `${m.to}: ${forEar(text).text}`) } }
   if (m.kind === 'ask') b.state.mail.push({ id: randomUUID(), kind: 'answer', from: m.to, fromKey: m.toKey, to: m.from, toKey: m.fromKey, text, hops: m.hops, chain: m.chain })
 }
 
@@ -246,7 +246,7 @@ export function hubBots(o: Options) {
     },
     promptOf(key: string, session: string): string | undefined {
       const at = botOf(key), { bots } = readBots(o.dir), bot = bots.find(x => x.name === at?.bot)
-      return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), memory: memoryDir(o, bot.name), sharedFile: sharedFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })
+      return at && bot && botPrompt({ bot, peers: bots.filter(x => x !== bot), memory: memoryDir(o, bot.name), sharedFile: sharedFile(o.dir), wordsFile: wordsFile(o.dir), shared: readShared(o.dir), transcript: `${o.project}/${session}.jsonl`, ...at.room && { room: at.room } })
     },
     toolFor: (key: string, turn: () => Task[]) => { const at = botOf(key); return at && { name: at.bot, send: (to: string, text: string) => send(b, key, turn(), to, text), search: (a: { query?: string; around?: number }) => { if (at.room) keepRoom(b, at.room); return searchText(readKept(at.room ? roomFile(o.dir, at.room) : chatFile(o.dir, at.bot)).lines, a) }, ...readBots(o.dir).bots.find(x => x.name === at.bot)?.manager && { manage: managerOf(b, at.bot) } } },
     answered(key: string, tasks: Task[], text: string) {

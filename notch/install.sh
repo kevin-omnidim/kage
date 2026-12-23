@@ -17,10 +17,17 @@ cp "$work/$voice/pocket-tts" "$app/Contents/Resources/"
 swiftc -O -target "$(uname -m)-apple-macosx26.0" -o "$app/Contents/MacOS/KageNotch" ./*.swift
 "$app/Contents/MacOS/KageNotch" --check
 cp Info.plist "$app/Contents/"
+cp voice.py "$app/Contents/Resources/"
 sips -s format icns -z 512 512 ../docs/brand/icon-mac.png --out "$app/Contents/Resources/AppIcon.icns" >/dev/null
 say="$app/Contents/Resources/pocket-tts"
 export say work
 "$app/Contents/MacOS/KageNotch" --voices | tr ' ' '\n' | xargs -P 4 -I{} sh -c '"$say" generate --quiet --voice {} --text "Hello." --output-path "$work/{}.wav" || echo "The voice {} is not ready: run this again when you are online"'
+if [ "$(uname -m)" = arm64 ] && command -v uv >/dev/null; then
+  home="$HOME/Library/Application Support/Kage Notch/voice"
+  { { [ -x "$home/bin/python" ] || uv venv --quiet --clear --python 3.12 "$home"; } && VIRTUAL_ENV="$home" uv pip install --quiet --exclude-newer 2026-12-22T00:00:00Z mlx-audio==0.6.13 && "$home/bin/python" -I voice.py --get michael jane paul 2>/dev/null; } || echo "The expressive voice is not ready, so the simple one speaks: run this again when you are online"
+else
+  echo "The expressive voice needs Apple Silicon and uv (https://docs.astral.sh/uv), so the simple one speaks"
+fi
 codesign --force --sign - "$app/Contents/Resources/pocket-tts"
 codesign --force --sign - "$app"
 pkill -f "$to/Contents/MacOS/KageNotch" && sleep 1 || true
