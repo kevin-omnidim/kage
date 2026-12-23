@@ -17,7 +17,21 @@ In a chat, Enter sends, also while the bot works: it reads the new message in th
 
 ## The list in Herdr
 
-The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, watches that file and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. The chat is a second mod, `mods/bot-chat`: formatted messages, the step the bot waits for and for how long, Stop, and Yes and No for an approval card. The button beside the cross opens the same chat as a tab in the main window. Under the message box are the model and the thinking effort of the bot. They show what its last answer really ran on, read from the transcript, and a click opens a menu to change them. Enter sends, Shift+Enter starts a new line, and text you did not send is kept for the next time you open it. It runs on `kage bot view`, `find`, `attach`, `say`, `answer` and `cut`, which act as the owner, so a session's shell is refused them. A closed chat has no terminal, so an answer that comes later shows as news.
+The hub writes `bots/.bar.json` whenever something changes: each bot and room with its `state` (`idle`, `working`, `waiting` for your yes) and `news` (the first 140 characters of an answer nobody has read). A Herdr mod, `~/.config/herdr-app/mods/bot-bar`, reads that file every second and lists them at the top of the sidebar, one tile each with a face and a name. A click opens the chat over your work with the keyboard in it, and a click anywhere else closes it. The chat is a second mod, `mods/bot-chat`: formatted messages, the step the bot waits for and for how long, Stop, and Yes and No for an approval card. The button beside the cross opens the same chat as a tab in the main window. Under the message box are the model and the thinking effort of the bot. They show what its last answer really ran on, read from the transcript, and a click opens a menu to change them. Enter sends, Shift+Enter starts a new line, and text you did not send is kept for the next time you open it. It runs on `kage bot view`, `find`, `attach`, `say`, `answer` and `cut`, which act as the owner, so a session's shell is refused them. A closed chat has no terminal, so an answer that comes later shows as news.
+
+## The bots at the notch
+
+Kage Notch is a small Mac app, apart from Herdr, so it works over any app and in full screen. Install or update it with `notch/install.sh` (Apple Silicon or Intel, macOS 15 or later, Apple's command line tools). It opens at login; right-click it to change that or to quit.
+
+- **Quiet:** with nothing new you see only the notch. On a screen without one, it hangs from the top edge.
+- **A bot has something:** its face and one line show for 8 seconds, then a small face and the number of unread messages stay until you read them, here or in Herdr. It never takes the keyboard by itself.
+- **A click** opens the message, marks it read, and the bot says it. The square stops the voice, the speaker says it again. Nothing is spoken without a click.
+- **In the open card** you can answer, press Yes or No on an approval, switch to another waiting bot by its face, or open the whole chat in Herdr. A click outside, Escape or the cross closes it. A text you did not send stays until the app quits.
+- **Open the app again** (Spotlight, "Kage Notch") to talk to a bot when nothing is waiting.
+
+**The voice** is [Pocket TTS](https://github.com/kyutai-labs/pocket-tts), which runs on the Mac: no message leaves it. The first install downloads about 500 MB of voices from Hugging Face. The program runs only while a bot speaks. It says the first sentences, up to about 360 characters, without tables and code, and money, times, dates and numbers as words, because the model reads `₹4,250` as dollars. Right-click the notch to pick another voice for a bot.
+
+**Change it:** the code is in `notch/`; run `notch/install.sh` after an edit. **Check it:** `"$HOME/Applications/Kage Notch.app/Contents/MacOS/KageNotch" --check` prints `ok`. **Remove it:** turn off "Open at Login" in its menu, quit it, and delete `~/Applications/Kage Notch.app`.
 
 ## Its files
 
@@ -103,3 +117,7 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-22: the chat shows the model of the last answer, not of the setting, because a setting can name a family (`opus`) and a default can change under it. Two separate small controls in the message box, model and effort, follow Hermes desktop, and the menu rows with one line of help follow Grok and Claude.
 - 2026-12-22: each chat has its own record, apart from Claude Code's transcript. The window read the last 1 MB of the transcript, and one screenshot in it hid all older messages; after a sum-up the bot had to look for the owner's words between megabytes of tool output. Search is plain words over that file, with no index: a year of chat is a few megabytes.
 - 2026-12-22: an attached file is copied at once, not linked, because a dragged screenshot is a temporary file. The bot gets a path and not the picture itself, the same as a file in Slack, so it opens only what it needs.
+- 2026-12-23: the sidebar reads `.bar.json` every second and does not wait for a file-change event. When a build writes thousands of files, macOS delivers those events minutes late, and the faces kept an old unread number and a "working" dot.
+- 2026-12-23: the notch is its own app, because Herdr's window is often behind other work and a mod cannot draw outside it.
+- 2026-12-23: the voice speaks only on a click, because messages hold customer details and the Mac may be in a meeting.
+- 2026-12-23: Pocket TTS, not the Mac's voices or Kokoro. macOS gives an app only its basic Indian English voice, which sounds bad. On an M3 Pro, Pocket has a short sentence ready in 0.8 s from a cold start and needs no Python; Kokoro needed 2.1 s for one with its model already loaded.
