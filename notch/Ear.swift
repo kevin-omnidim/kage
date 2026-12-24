@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import IOKit
 import Speech
 
 func microphoneInUse() -> Bool {
@@ -64,28 +65,54 @@ func play(_ file: String, into feed: AsyncStream<AVAudioPCMBuffer>.Continuation)
   }
 }
 
-private func listen(_ engine: AVAudioEngine, _ feed: AsyncStream<AVAudioPCMBuffer>.Continuation, _ level: @escaping @Sendable (Double) -> Void) throws {
-  let node = engine.inputNode, format = node.outputFormat(forBus: 0)
-  guard format.sampleRate > 0, format.channelCount > 0 else { throw Refused(errorDescription: "No microphone found.") }
-  node.installTap(onBus: 0, bufferSize: 2048, format: format) { piece, _ in
-    guard let copy = piece.copy() as? AVAudioPCMBuffer else { return }
-    feed.yield(copy)
-    guard let first = piece.floatChannelData?[0], piece.frameLength > 0 else { return }
-    let power = (0..<Int(piece.frameLength)).reduce(Float(0)) { $0 + first[$1] * first[$1] } / Float(piece.frameLength)
+func lidClosed() -> Bool {
+  let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+  defer { IOObjectRelease(root) }
+  return IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, nil, 0)?.takeRetainedValue() as? Bool ?? false
+}
+
+func bestMicrophone() -> AVCaptureDevice? {
+  let usual = AVCaptureDevice.default(for: .audio)
+  func over(_ d: AVCaptureDevice?, _ kinds: UInt32...) -> Bool { d.map { kinds.contains(UInt32(bitPattern: $0.transportType)) } ?? false }
+  guard over(usual, kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE), !lidClosed() else { return usual }
+  return AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices.first { over($0, kAudioDeviceTransportTypeBuiltIn) } ?? usual
+}
+
+final class Mic: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+  private let session = AVCaptureSession(), queue = DispatchQueue(label: "ear", qos: .userInitiated)
+  private var feed: AsyncStream<AVAudioPCMBuffer>.Continuation?, level: @Sendable (Double) -> Void = { _ in }
+
+  func open(_ feed: AsyncStream<AVAudioPCMBuffer>.Continuation, _ level: @escaping @Sendable (Double) -> Void) throws {
+    guard let device = bestMicrophone() else { throw Refused(errorDescription: "No microphone found.") }
+    let input = try AVCaptureDeviceInput(device: device), out = AVCaptureAudioDataOutput()
+    self.feed = feed; self.level = level
+    out.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false]
+    out.setSampleBufferDelegate(self, queue: queue)
+    guard session.canAddInput(input), session.canAddOutput(out) else { throw Refused(errorDescription: "The microphone is not available.") }
+    session.addInput(input); session.addOutput(out)
+    session.startRunning()
+  }
+  func close() { if session.isRunning { session.stopRunning() } }
+
+  func captureOutput(_: AVCaptureOutput, didOutput piece: CMSampleBuffer, from _: AVCaptureConnection) {
+    guard let kind = piece.formatDescription, piece.numSamples > 0, let copy = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(cmAudioFormatDescription: kind), frameCapacity: AVAudioFrameCount(piece.numSamples)) else { return }
+    copy.frameLength = copy.frameCapacity
+    guard CMSampleBufferCopyPCMDataIntoAudioBufferList(piece, at: 0, frameCount: Int32(piece.numSamples), into: copy.mutableAudioBufferList) == noErr, let first = copy.floatChannelData?[0] else { return }
+    feed?.yield(copy)
+    let power = (0..<Int(copy.frameLength)).reduce(Float(0)) { $0 + first[$1] * first[$1] } / Float(copy.frameLength)
     level(min(1, Double(power.squareRoot()) * 9))
   }
-  engine.prepare()
-  try engine.start()
 }
 
 @MainActor final class Ear: ObservableObject {
   @Published private(set) var heard = ""
   @Published private(set) var level = 0.0
+  @Published private(set) var live = false
   private(set) var ended = Date()
-  private var engine: AVAudioEngine?, feed: AsyncStream<AVAudioPCMBuffer>.Continuation?, opening: Task<Void, Error>?, writing: Task<String, Error>?
+  private var mic: Mic?, feed: AsyncStream<AVAudioPCMBuffer>.Continuation?, opening: Task<Void, Error>?, writing: Task<String, Error>?
 
   func start(names: [String], file: String? = nil) throws {
-    if let file { return begin(names) { _, feed in try await play(file, into: feed) } }
+    if let file { begin(names) { _, feed in try await play(file, into: feed) }; live = true; return }
     switch AVCaptureDevice.authorizationStatus(for: .audio) {
     case .authorized: break
     case .notDetermined:
@@ -93,32 +120,33 @@ private func listen(_ engine: AVAudioEngine, _ feed: AsyncStream<AVAudioPCMBuffe
       throw Refused(errorDescription: "Allow the microphone, then hold the keys again.")
     default: throw Refused(errorDescription: "Turn on the microphone for Kage Notch in System Settings, Privacy.")
     }
-    begin(names) { engine, feed in try listen(engine, feed) { l in DispatchQueue.main.async { MainActor.assumeIsolated { if self.engine === engine { self.level = l } } } } }
+    begin(names) { mic, feed in try mic.open(feed) { l in DispatchQueue.main.async { MainActor.assumeIsolated { if self.mic === mic { self.level = l; if !self.live { self.live = true } } } } } }
   }
 
-  private func begin(_ names: [String], _ open: @escaping @Sendable (AVAudioEngine, AsyncStream<AVAudioPCMBuffer>.Continuation) async throws -> Void) {
+  private func begin(_ names: [String], _ open: @escaping @Sendable (Mic, AsyncStream<AVAudioPCMBuffer>.Continuation) async throws -> Void) {
     cancel()
-    heard = ""; level = 0
-    let engine = AVAudioEngine(), (sound, feed) = AsyncStream<AVAudioPCMBuffer>.makeStream()
-    self.engine = engine; self.feed = feed
-    opening = Task.detached(priority: .userInitiated) { try await open(engine, feed) }
+    heard = ""; level = 0; live = false
+    let mic = Mic(), (sound, feed) = AsyncStream<AVAudioPCMBuffer>.makeStream()
+    self.mic = mic; self.feed = feed
+    opening = Task.detached(priority: .userInitiated) { try await open(mic, feed) }
     writing = Task.detached { try await writeDown(sound, names: names) { t in DispatchQueue.main.async { MainActor.assumeIsolated { self.heard = t } } } }
   }
 
   func finish() async throws -> String {
-    let mine = engine
-    do { try await opening?.value } catch { if engine === mine { cancel() }; throw error }
+    let mine = mic
+    do { try await opening?.value } catch { if mic === mine { cancel() }; throw error }
     ended = Date()
     try? await Task.sleep(for: .milliseconds(150))
-    if engine !== mine { return "" }
+    if mic !== mine { return "" }
+    if !live { cancel(); throw Refused(errorDescription: "The microphone gave no sound. Hold the keys again.") }
     let words = writing
     close()
     return try await words?.value ?? ""
   }
   func cancel() { writing?.cancel(); close() }
   private func close() {
-    let old = engine, open = opening, sound = feed
-    Task.detached { _ = await open?.result; if old?.isRunning == true { old?.inputNode.removeTap(onBus: 0); old?.stop() }; sound?.finish() }
-    engine = nil; feed = nil; opening = nil; writing = nil; level = 0
+    let old = mic, open = opening, sound = feed
+    Task.detached { _ = await open?.result; old?.close(); sound?.finish() }
+    mic = nil; feed = nil; opening = nil; writing = nil; level = 0
   }
 }

@@ -110,7 +110,7 @@ private struct Heard: View {
   var body: some View {
     HStack(spacing: 8) {
       Text(n.title(n.shown)).fontWeight(.semibold)
-      Text(n.note ?? (ear.heard.isEmpty ? "Listening" : ear.heard)).foregroundStyle(n.note != nil ? amber : ear.heard.isEmpty ? dim : .white.opacity(0.9)).lineLimit(1).truncationMode(.head)
+      Text(n.note ?? (!ear.heard.isEmpty ? ear.heard : ear.live ? "Listening" : "Opening the microphone")).foregroundStyle(n.note != nil ? amber : ear.heard.isEmpty ? dim : .white.opacity(0.9)).lineLimit(1).truncationMode(.head)
       Spacer(minLength: 0)
     }
     .font(.system(size: 13)).padding(.horizontal, 18).frame(height: 40)

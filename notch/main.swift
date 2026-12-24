@@ -63,6 +63,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
       for file in files {
         try? await Task.sleep(for: .seconds(Double(Kage.env["KAGE_NOTCH_GAP"] ?? "") ?? 9))
         if file == "tap" { tap(); continue }
+        if file == "mic" { notch.listen(); try? await Task.sleep(for: .seconds(6)); notch.stopListening(); continue }
         notch.listen(file: file)
         notch.stopListening()
       }
