@@ -149,7 +149,7 @@ async function check(name: string, back: boolean) {
   away ||= back
   try {
     const brief = read(of(name, 'brief.md')), told = file(name), next = comingUp(brief, day(), new Date())
-    if (next && !shown.has(next.key)) { shown.add(next.key); return nudge(name, next.text) }
+    if (next && !shown.has(next.key)) { shown.add(next.key); return nudge(name, next.text, true) }
     const open = await sessions(), chat = lines(of(name, 'chat.jsonl'), 1)[0]?.at ?? 0
     let wrote = 0
     try { wrote = statSync(of(name, 'brief.md')).mtimeMs } catch {}
@@ -168,9 +168,9 @@ async function check(name: string, back: boolean) {
     if (text && !/\bSKIP\b/.test(text) && text.length < 320) nudge(name, text.replace(/[*_`#]+/g, ''))
   } finally { looking = false }
 }
-function nudge(name: string, text: string) {
+function nudge(name: string, text: string, soon = false) {
   appendFileSync(of(name, 'nudges.jsonl'), `${JSON.stringify({ at: Date.now(), by: 'bot', text })}\n`, { mode: 0o600 })
-  tell({ nudge: text, bot: name })
+  tell({ nudge: text, bot: name, soon })
 }
 
 type Order = { warm?: string; hear?: string; said?: string; id?: number; cut?: string; stop?: true; check?: string; back?: boolean; told?: string; nudged?: string; opened?: boolean }

@@ -62,9 +62,17 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
     Task {
       for file in files {
         try? await Task.sleep(for: .seconds(Double(Kage.env["KAGE_NOTCH_GAP"] ?? "") ?? 9))
+        if file == "tap" { tap(); continue }
         notch.listen(file: file)
         notch.stopListening()
       }
+    }
+  }
+
+  private func tap() {
+    let at = NSPoint(x: panel.frame.width / 2, y: 20)
+    for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      if let e = NSEvent.mouseEvent(with: kind, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { panel.sendEvent(e) }
     }
   }
 

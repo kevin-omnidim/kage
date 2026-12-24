@@ -45,7 +45,7 @@ let SPOKEN_MARK = "🎙"
     switch mode {
     case .hidden: notch
     case .small, .wait: CGSize(width: notch.width + 84, height: notch.height)
-    case .peek, .sent: CGSize(width: max(notch.width + 84, 400), height: notch.height + (nudge == nil ? 44 : 78))
+    case .peek, .sent: CGSize(width: max(notch.width + 84, nudge == nil ? 400 : 470), height: notch.height + (nudge == nil ? 44 : 78))
     case .listen: CGSize(width: max(notch.width + 84, 440), height: notch.height + 44)
     case .say: CGSize(width: max(notch.width + 84, 460), height: notch.height + max(86, 50 + 18 * CGFloat(min(6, answering.count / 56 + 1))))
     case .card: CGSize(width: 480, height: notch.height + 122 + bodyHeight)
@@ -204,7 +204,7 @@ let SPOKEN_MARK = "🎙"
   private func since(_ then: Date) -> Int { Int(Date().timeIntervalSince(then) * 1000) }
 
   private func told(_ s: Said) {
-    if let text = s.nudge, let bot = s.bot { return speakUp(bot, text) }
+    if let text = s.nudge, let bot = s.bot { return speakUp(bot, text, soon: s.soon == true) }
     guard let id = s.id, id == quickly else { return }
     if let text = s.say {
       if answering.isEmpty { voice.openMouth(); tone = "plain"; clock["thought"] = since(ear.ended); fold?.cancel(); move(.say) }
@@ -242,14 +242,15 @@ let SPOKEN_MARK = "🎙"
     let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!), back = idle > 1200 && quiet < 30
     if quiet > idle || back || quiet < 5 { idle = quiet }
     if nudge != nil, Date() > nudgeEnds { passed(opened: false); if [.small, .peek].contains(mode) { close() } }
-    guard back || Date().timeIntervalSince(looked) > 60, quiet < 60, [.hidden, .small].contains(mode), gate == nil, nudge == nil, !microphoneInUse(), let soul = chats.first(where: { $0.name == "soul" }) else { return }
+    guard back || Date().timeIntervalSince(looked) > 60, quiet < 60, [.hidden, .small].contains(mode), gate == nil, !microphoneInUse(), let soul = chats.first(where: { $0.name == "soul" }) else { return }
     looked = Date()
     talker.tell(["check": soul.id, "back": back])
   }
 
-  private func speakUp(_ bot: String, _ text: String) {
+  private func speakUp(_ bot: String, _ text: String, soon: Bool) {
     guard [.hidden, .small].contains(mode), gate == nil, !microphoneInUse() else { return }
-    nudge = text; shown = bot; nudgeEnds = Date() + 600
+    passed(opened: false)
+    nudge = text; shown = bot; nudgeEnds = Date() + (soon ? 600 : 1800)
     voice.ring(.back)
     move(.peek)
     fold?.cancel()

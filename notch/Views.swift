@@ -37,10 +37,10 @@ struct NotchView: View {
       HStack {
         Talking(n: n, voice: n.voice).frame(width: 42)
         Spacer()
-        if n.mode == .listen { Bars(ear: n.ear).frame(width: 42) } else if n.mode == .sent { Dots().frame(width: 42) } else if n.mode == .wait { Waited(since: n.asked ?? 0).frame(width: 42) } else if n.mode == .say { Color.clear.frame(width: 42, height: 1) } else { Text(n.chat?.waiting == true ? "!" : "\(max(n.unread, 1))").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
+        if n.mode == .listen { Bars(ear: n.ear).frame(width: 42) } else if n.mode == .sent { Dots().frame(width: 42) } else if n.mode == .wait { Waited(since: n.asked ?? 0).frame(width: 42) } else if n.mode == .say { Color.clear.frame(width: 42, height: 1) } else if n.nudge != nil { Image(systemName: "play.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.black).frame(width: 26, height: 18).background(blue, in: Capsule()).frame(width: 42) } else { Text(n.chat?.waiting == true ? "!" : "\(max(n.unread, 1))").font(.system(size: 11, weight: .bold)).foregroundStyle(.black)
           .frame(minWidth: 18, minHeight: 18).background(n.chat?.waiting == true ? amber : blue, in: Capsule()).frame(width: 42) }
       }
-      .accessibilityElement(children: .ignore).accessibilityLabel(n.mode == .listen ? "Listening for \(n.title(n.shown))" : [.sent, .wait].contains(n.mode) ? "\(n.title(n.shown)) is thinking" : "\(n.title(n.shown)) has something for you").accessibilityAddTraits(.isButton)
+      .accessibilityElement(children: .ignore).accessibilityLabel(n.mode == .listen ? "Listening for \(n.title(n.shown))" : [.sent, .wait].contains(n.mode) ? "\(n.title(n.shown)) is thinking" : "\(n.title(n.shown)) has something for you\(n.nudge == nil ? "" : ", tap to hear it")").accessibilityAddTraits(.isButton)
     } else { Color.clear }
   }
 
@@ -58,6 +58,7 @@ struct NotchView: View {
       Text(n.title(n.shown)).fontWeight(.semibold)
       Text(n.nudge ?? (n.chat?.waiting == true ? "needs your yes" : plain(n.chat?.news ?? ""))).foregroundStyle(n.nudge == nil && n.chat?.waiting == true ? amber : .white.opacity(0.75)).lineLimit(n.nudge == nil ? 1 : 3)
       Spacer(minLength: 0)
+      if n.nudge != nil { Text("Tap to hear").font(.system(size: 11, weight: .medium)).foregroundStyle(blue).fixedSize() }
     }
     .font(.system(size: 13)).padding(.horizontal, 18).frame(height: n.nudge == nil ? 40 : 74)
   }
