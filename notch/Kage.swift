@@ -25,6 +25,7 @@ enum Kage {
   static let env = ProcessInfo.processInfo.environment
   static let dir = env["KAGE_DIR"] ?? "\(home)/.config/kage"
   static let command = env["KAGE_BIN"] ?? "\(home)/.local/bin/kage"
+  static let shell = env.merging(["PATH": "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { $1 }
   static let herdr = "\(home)/.local/bin/herdr-app"
 
   static func chats() -> [Chat]? {
@@ -42,6 +43,17 @@ enum Kage {
     return (try? JSONDecoder().decode([String: Int].self, from: Data(looks.utf8))) ?? [:]
   }
 
+  static func keepTime(_ ms: [String: Int]) {
+    let path = "\(dir)/bots/.talk-times.jsonl"
+    guard var line = try? JSONEncoder().encode(ms.merging(["at": Int(Date().timeIntervalSince1970)]) { $1 }) else { return }
+    line.append(10)
+    if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+    guard let file = FileHandle(forWritingAtPath: path) else { return }
+    defer { try? file.close() }
+    _ = try? file.seekToEnd()
+    try? file.write(contentsOf: line)
+  }
+
   @discardableResult static func bot(_ args: String...) async throws -> Data { try await run(command, ["bot"] + args) }
 
   static func view(_ chat: String, since: String?) async throws -> Page {
@@ -57,7 +69,7 @@ enum Kage {
         defer { try? FileManager.default.removeItem(at: problems) }
         p.executableURL = URL(fileURLWithPath: program)
         p.arguments = args
-        p.environment = env.merging(["PATH": "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { $1 }
+        p.environment = shell
         p.standardOutput = out
         p.standardError = try? FileHandle(forWritingTo: problems)
         do { try p.run() } catch { return done.resume(throwing: error) }

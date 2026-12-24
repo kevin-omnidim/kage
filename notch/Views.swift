@@ -54,12 +54,12 @@ struct NotchView: View {
   }
 
   private var peek: some View {
-    HStack(spacing: 8) {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
       Text(n.title(n.shown)).fontWeight(.semibold)
-      Text(n.chat?.waiting == true ? "needs your yes" : plain(n.chat?.news ?? "")).foregroundStyle(n.chat?.waiting == true ? amber : .white.opacity(0.75)).lineLimit(1)
+      Text(n.nudge ?? (n.chat?.waiting == true ? "needs your yes" : plain(n.chat?.news ?? ""))).foregroundStyle(n.nudge == nil && n.chat?.waiting == true ? amber : .white.opacity(0.75)).lineLimit(n.nudge == nil ? 1 : 3)
       Spacer(minLength: 0)
     }
-    .font(.system(size: 13)).padding(.horizontal, 18).frame(height: 40)
+    .font(.system(size: 13)).padding(.horizontal, 18).frame(height: n.nudge == nil ? 40 : 74)
   }
 }
 
@@ -94,10 +94,10 @@ private struct Saying: View {
         if !voice.speaking { Text("Hold ⌃⌥ to answer").foregroundStyle(dim).fixedSize() }
       }
       .font(.system(size: 11))
-      Text(voice.problem ?? last.wrappedValue).font(.system(size: 14)).foregroundStyle(voice.problem == nil ? .white.opacity(0.95) : amber).lineLimit(3).contentTransition(.opacity)
+      Text(voice.problem ?? (n.answering.isEmpty ? last.wrappedValue : n.answering)).font(.system(size: 14)).foregroundStyle(voice.problem == nil ? .white.opacity(0.95) : amber).lineLimit(n.answering.isEmpty ? 3 : 6).contentTransition(.opacity)
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 20).padding(.top, 8).frame(height: 86).frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 20).padding(.top, 8).frame(height: n.size.height - n.notch.height).frame(maxWidth: .infinity, alignment: .leading)
     .onChange(of: voice.now, initial: true) { _, now in if let now { withAnimation(.easeOut(duration: 0.2)) { last.wrappedValue = withoutTags(now.text) } } }
     .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
   }
@@ -223,7 +223,7 @@ private struct LineView: View {
   let line: Line, who: String?
   var body: some View {
     if line.by == "you" {
-      Text(line.text).padding(.horizontal, 12).padding(.vertical, 7).background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 12)).frame(maxWidth: .infinity, alignment: .trailing)
+      Text(ownWords(line.text)).padding(.horizontal, 12).padding(.vertical, 7).background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 12)).frame(maxWidth: .infinity, alignment: .trailing)
     } else {
       VStack(alignment: .leading, spacing: 6) {
         if let who { Text(who).font(.system(size: 11, weight: .semibold)).foregroundStyle(dim) }

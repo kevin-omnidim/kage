@@ -2,7 +2,7 @@
 
 A bot is a teammate you talk to in one chat that never ends. It has its own character and memory, wakes by itself, messages other bots, and sits in group chats with them. You talk to it in a terminal, and it goes on working when you close that terminal.
 
-**Read this when** you hear: bot, bot chat, group chat of bots, heartbeat, "why did the bot write to me", "why is the bot silent".
+**Read this when** you hear: bot, bot chat, group chat of bots, heartbeat, "why did the bot write to me", "why is the bot silent", "the notch is slow", "why did the notch speak up".
 
 ## Use
 
@@ -31,6 +31,23 @@ Kage Notch is a small Mac app, apart from Herdr, so it works over any app and in
 
 **Talk to it:** hold Control and Option, speak, and let go. A soft tick, and your words show for 4 seconds; then a small face with a clock waits with you. They go to Soul (or to the bot whose card is open). Hold the keys again to go on, also while the bot speaks: it stops and listens.
 
+**Two of the same bot answer you.** The quick voice (`notch/talk.ts`) is always free: it has no tools, reads the bot's notes, and starts to answer about 2 seconds after you let go. The working bot has the tools, may be busy, and does the jobs.
+
+| You say | What happens |
+|---|---|
+| A question that the notes answer | The quick voice answers. The working bot is not disturbed |
+| A job, a correction, or a question the notes do not answer | The quick voice says in one sentence what happens now, and your own words go to the working bot. Its answer comes back as below |
+| Yes or no to a question the bot asked | Always goes to the working bot, by a fixed rule |
+| The quick voice fails or takes over 9 seconds | Your words go to the working bot, as before |
+
+When there was quick talk just before a job, the working bot gets it under your words, so "yes, do that one" is clear. The notch does not show that part. A group chat has no quick voice.
+
+- **Its notes:** `bots/<name>/brief.md` (what the bot keeps up to date for this; it may be a link to another file), the last messages of the chat, the state of the bots, and the coding sessions in Herdr. Without a brief it knows only the rest.
+- **The record:** quick talk is in `bots/<name>/talk.jsonl`, apart from the chat. `kage bot find` does not search it.
+- **How fast it was:** `bots/.talk-times.jsonl` holds, for each time you talked, the milliseconds from letting go to your words written down (`words`), the first sentence (`thought`) and the first sound (`sound`). No words are in it.
+
+**It speaks up by itself.** While you are at the Mac, Soul's notes, chat and sessions are compared once a minute. Only when something changed, and at most every 30 minutes (10 when you come back after 20 minutes away), the model decides whether one thing is worth telling you: something waits only for you, a job finished, something is due today. Mostly it says nothing. If there is something, two soft notes sound and the text shows for 15 seconds, then the face waits 10 minutes. A click says it aloud; hold the keys to answer it. It stays quiet in calls and while a card is open, and says at most 8 things a day. `bots/<name>/nudges.jsonl` keeps what it said and whether you opened it, and it reads that before the next one. A line `- 2026-12-24 17:30 Sync with Jo` under `## Coming up` in the brief is announced in the 10 minutes before, without a model. To turn all of this off, remove `brief.md`.
+
 **How the answer comes back** depends on how long it took, because after a while you do other work and have forgotten the question:
 
 | When | What happens |
@@ -53,13 +70,13 @@ It closes 10 seconds after the voice ends, unless the pointer is on it, a card w
 - Names it should know go in `~/.config/kage/bots/words.txt`, one per line. The bots add a name there when it came out wrong.
 - macOS asks once for the microphone, and again after each update, because the app is not signed by a paid developer account.
 
-Apart from that, nothing is spoken without a click.
+Apart from that, nothing is spoken without a click: what it brings up by itself is shown, not said.
 
-**The voice** is [Chatterbox Turbo](https://huggingface.co/mlx-community/chatterbox-turbo-4bit) (MIT), which can laugh, chuckle and sigh, and runs on the Mac: no message leaves it. For good news it copies a lively recording of the same voice, which the Mac makes once for each voice; for everything else the plain one. It starts when you press the keys, takes about 1.5 GB of memory, and quits 3 minutes after the last word. The first words come about 1.5 seconds after the notes. The speakers are from [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) (VCTK, CC BY 4.0, and CC0 donations). It needs Apple Silicon and [uv](https://docs.astral.sh/uv); the installer puts it in `~/Library/Application Support/Kage Notch` and downloads about 1 GB.
+**The voice** is [Chatterbox Turbo](https://huggingface.co/mlx-community/chatterbox-turbo-4bit) (MIT), which can laugh, chuckle and sigh, and runs on the Mac: no message leaves it. For good news it copies a lively recording of the same voice, which the Mac makes once for each voice; for everything else the plain one. It speaks the answers that come later than 20 seconds. It takes about 1.5 GB of memory, needs about 5 seconds to start, and quits 3 minutes after the last word; the notes sound only when it is ready. The speakers are from [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) (VCTK, CC BY 4.0, and CC0 donations). It needs Apple Silicon and [uv](https://docs.astral.sh/uv); the installer puts it in `~/Library/Application Support/Kage Notch` and downloads about 1 GB.
 
-When it is not there, fails, or memory is critically short, [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) speaks instead, clear but flat. Money, times, dates and numbers are said as words, because the models misread them. Right-click the notch to pick another voice for a bot; Arjun, Kabir and Meera have Indian accents.
+The quick voice, and every answer within 20 seconds, is [Pocket TTS](https://github.com/kyutai-labs/pocket-tts): the same speakers, clear but flatter, with the first sound in under 0.3 seconds. It starts when you press the keys, takes about 0.5 GB, and quits after 3 quiet minutes. It also speaks when Chatterbox is not there, fails, or memory is critically short. Money, times, dates and numbers are said as words, because the models misread them. Right-click the notch to pick another voice for a bot; Arjun, Kabir and Meera have Indian accents.
 
-**Change it:** the code is in `notch/`; run `notch/install.sh` after an edit. **Check it:** `"$HOME/Applications/Kage Notch.app/Contents/MacOS/KageNotch" --check` prints `ok`. **Remove it:** turn off "Open at Login" in its menu, quit it, and delete `~/Applications/Kage Notch.app` and `~/Library/Application Support/Kage Notch`. The models are in the Hugging Face cache, `~/.cache/huggingface/hub` (`mlx-community--chatterbox-turbo-4bit`, `kyutai--tts-voices`, `kyutai--pocket-tts-without-voice-cloning`).
+**Change it:** the code is in `notch/`; run `notch/install.sh` after an edit. **Check it:** `"$HOME/Applications/Kage Notch.app/Contents/MacOS/KageNotch" --check` prints `ok`. To try a whole talk without a microphone, start the app from a terminal with `KAGE_NOTCH_HEAR` (sound files, with `:` between them), `KAGE_NOTCH_SILENT=1`, and `KAGE_DIR` and `KAGE_BIN` set to a test folder and a stand-in for `kage`. **Remove it:** turn off "Open at Login" in its menu, quit it, and delete `~/Applications/Kage Notch.app` and `~/Library/Application Support/Kage Notch`. The models are in the Hugging Face cache, `~/.cache/huggingface/hub` (`mlx-community--chatterbox-turbo-4bit`, `kyutai--tts-voices`, `kyutai--pocket-tts-without-voice-cloning`).
 
 ## Its files
 
@@ -132,6 +149,10 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 
 ## Decisions
 
+- 2026-12-24: a quick voice answers in front of the working bot. Of 18 spoken messages half waited 8 seconds or more for a first word, and "Hello" took 70, because each went through the one busy session. A fast talker with a slower worker behind it is the known answer ([Talker-Reasoner](https://arxiv.org/abs/2410.08328)). It has no tools, so a misheard word can change nothing, and it hands over the owner's own words, not its summary of them.
+- 2026-12-24: Sonnet for the quick voice. Haiku was not faster to a first full sentence (1.7 against 1.5 to 2.2 seconds in the middle) and sent a question on that it had just answered.
+- 2026-12-24: Pocket TTS for the quick voice and Chatterbox for later answers: 0.2 against 0.7 seconds for a sentence, and 1 against 4.5 seconds from a cold start.
+- 2026-12-24: fixed rules decide when to look for something to bring up, and the model only decides whether it is worth it, because asking a model at every event is wasteful ([Do proactive agents need an LLM to decide when to wake?](https://arxiv.org/abs/2605.30152)). It is shown and not spoken, because it can hold customer details.
 - 2026-12-22: `memory: kage` points at Kage's folder and never copies it, so a lesson lives in one place.
 - 2026-12-22: bots show as a list in the sidebar, in place of the spaces list, not in a Herdr space of their own or a bar over the tabs. The owner does not use spaces and wants the bots one click away from any work, the way Grok Bot shows a roster of faces with their state. The hub no longer opens tabs for bots.
 - 2026-12-22: the design follows Hermes's bot chats: one session per bot, fire-and-forget messages, 4 hops, rooms with 3 rounds and 10 turns. See [ADR 0032](../adr/0032-a-bot-is-one-chat-that-never-ends.md).

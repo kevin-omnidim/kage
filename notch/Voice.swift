@@ -8,9 +8,11 @@ enum Bell { case sent, back, low, urgent }
   @Published private(set) var speaking = false
   @Published private(set) var problem: String?
   @Published private(set) var now: Part?
+  private(set) var ready = false
+  var started: () -> Void = {}
   private let engine = AVAudioEngine(), mouth = AVAudioPlayerNode(), bell = AVAudioPlayerNode()
   private let sound = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: 1, interleaved: false)!
-  private var turn = 0, simpleTurn = -1, parts: [Part] = [], names: [String] = [], waiting: [Part] = [], left = 0, actor: Process?, script: FileHandle?, plainOne: Process?
+  private var turn = 0, simpleTurn = -1, open = false, parts: [Part] = [], names: [String] = [], waiting: [Int] = [], left = 0, actor: Process?, script: FileHandle?, quick: Process?, leash: FileHandle?, port = 0, rest: Task<Void, Never>?, made: [Int: Data] = [:], whole: Set<Int> = [], due = 0
   private let simple = Kage.env["KAGE_VOICE_BIN"] ?? Bundle.main.bundlePath + "/Contents/Resources/pocket-tts"
   private let python = Kage.env["KAGE_ACTOR"] ?? Kage.home + "/Library/Application Support/Kage Notch/voice/bin/python"
   private let acting = Kage.env["KAGE_ACTOR_SCRIPT"] ?? Bundle.main.bundlePath + "/Contents/Resources/voice.py"
@@ -19,6 +21,7 @@ enum Bell { case sent, back, low, urgent }
 
   init() {
     for node in [mouth, bell] { engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: sound) }
+    if Kage.env["KAGE_NOTCH_SILENT"] != nil { engine.mainMixerNode.outputVolume = 0 }
   }
 
   func voice(of id: String, look: Int) -> String {
@@ -48,27 +51,39 @@ enum Bell { case sent, back, low, urgent }
     bell.play()
   }
 
-  func warm(_ voice: String, _ tone: String = "good") { if start() { ask([["voice": voice, "text": "", "tone": tone]]) } }
+  func warm(_ voice: String, _ tone: String = "good") { ready = !acts || memoryIsShort(); if start() { ask([["voice": voice, "text": "", "tone": tone]]) } }
 
-  func say(_ what: [Part], voice: (String) -> String) {
+  func say(_ what: [Part], quick: Bool = false, voice: (String) -> String) {
     stop()
     parts = what; names = what.map { voice($0.who) }; left = what.count
-    if parts.isEmpty { return }
-    problem = nil; speaking = true
-    do { try engine.start() } catch { problem = "No sound: \(error.localizedDescription)"; speaking = false; return }
-    mouth.play()
-    if start() { ask(zip(names, parts).map { ["voice": $0, "text": $1.text, "tone": $1.tone] }) } else { simply(0) }
+    if parts.isEmpty || !begin() { return }
+    if quick { simply(0) } else if start() { ask(zip(names, parts).map { ["voice": $0, "text": $1.text, "tone": $1.tone] }) } else { simply(0) }
   }
+
+  private func begin() -> Bool {
+    problem = nil; speaking = true
+    do { try engine.start() } catch { problem = "No sound: \(error.localizedDescription)"; speaking = false; return false }
+    mouth.play()
+    return true
+  }
+  func openMouth() { stop(); open = begin() }
+  func add(_ part: Part, voice: String) {
+    if !open { return }
+    parts.append(part); names.append(voice); left += 1
+    simpleTurn = turn
+    make(parts.count - 1)
+  }
+  func closeMouth() { open = false; if waiting.isEmpty, left == 0 { stop() } }
 
   func stop() {
     turn += 1
+    open = false; made = [:]; whole = []; due = 0
     speaking = false; now = nil; parts = []; waiting = []
-    if plainOne?.isRunning == true { plainOne?.terminate() }
-    plainOne = nil
     mouth.stop()
     engine.pause()
   }
-  func quit() { stop(); engine.stop(); try? script?.close(); actor?.terminate() }
+  func quit() { stop(); engine.stop(); try? script?.close(); actor?.terminate(); letGo() }
+  private func letGo() { try? leash?.close(); leash = nil; quick = nil }
 
   private func ask(_ parts: [[String: String]]) {
     guard var line = try? JSONSerialization.data(withJSONObject: ["turn": turn, "parts": parts]) else { return }
@@ -92,34 +107,55 @@ enum Bell { case sent, back, low, urgent }
       while let head = exactly(12) {
         let n = head.withUnsafeBytes { raw in (0..<3).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self) } }
         guard let data = n[2] == .max ? Data() : exactly(Int(n[2])) else { break }
-        DispatchQueue.main.async { MainActor.assumeIsolated { if Int(n[0]) == self.turn, self.simpleTurn != self.turn { if data.isEmpty { self.simply(Int(n[1])) } else { self.play(Int(n[1]), data) } } } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { if n[2] == 0 { self.ready = true } else if Int(n[0]) == self.turn, self.simpleTurn != self.turn { if data.isEmpty { self.simply(Int(n[1])) } else { self.play(Int(n[1]), data) } } } }
       }
       DispatchQueue.main.async { MainActor.assumeIsolated { if self.actor === p { self.gone() } } }
     }
     return true
   }
   private func gone() {
-    actor = nil; script = nil
+    actor = nil; script = nil; ready = true
     if speaking, left > 0, simpleTurn != turn { simply(parts.count - left) }
   }
 
   private func simply(_ i: Int) {
-    guard i < parts.count else { return }
     simpleTurn = turn
-    let mine = turn, p = Process(), out = Pipe(), name = names[i]
-    p.executableURL = URL(fileURLWithPath: simple)
-    p.arguments = ["generate", "--quiet", "--voice", VOICES.contains(name) ? name : name == "meera" ? "jane" : "michael", "--output-path", "-", "--text=\(withoutTags(parts[i].text))"]
-    p.standardOutput = out; p.standardError = FileHandle.nullDevice
-    do { try p.run() } catch { problem = "No voice: \(error.localizedDescription)"; return stop() }
-    plainOne = p
-    DispatchQueue.global(qos: .userInitiated).async {
-      let data = Data(out.fileHandleForReading.readDataToEndOfFile().dropFirst(44))
-      DispatchQueue.main.async { MainActor.assumeIsolated {
-        guard self.turn == mine else { return }
-        if data.isEmpty { self.stop(); self.problem = "The voice did not start. Run notch/install.sh again."; return }
-        self.play(i, data)
-        self.simply(i + 1)
-      } }
+    due = i
+    for k in i..<parts.count { make(k) }
+  }
+
+  func warmQuick() {
+    rest?.cancel()
+    rest = Task { try? await Task.sleep(for: .seconds(180)); if !Task.isCancelled { if speaking { warmQuick() } else { letGo() } } }
+    if quick?.isRunning == true { return }
+    port = freePort()
+    let p = Process()
+    let alive = Pipe()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", "exec 3<&0; \"$0\" \"$@\" </dev/null 3<&- & p=$!; (cat <&3 >/dev/null; kill $p) & wait $p", simple, "serve", "--host", "127.0.0.1", "--port", "\(port)", "--default-voice", "michael"]
+    p.standardInput = alive; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    if (try? p.run()) != nil { quick = p; leash = alive.fileHandleForWriting }
+  }
+
+  private func make(_ i: Int) {
+    warmQuick()
+    let mine = turn, name = names[i], text = withoutTags(parts[i].text), at = port
+    Task {
+      let good = await spokenBy(at, VOICES.contains(name) ? name : name == "meera" ? "jane" : "michael", text) { piece in await MainActor.run { if self.turn == mine { self.arrived(i, piece, last: false) } } }
+      guard turn == mine else { return }
+      if good { arrived(i, Data(), last: true) } else { stop(); problem = "The voice did not start. Run notch/install.sh again." }
+    }
+  }
+
+  private func arrived(_ i: Int, _ piece: Data, last: Bool) {
+    made[i, default: Data()].append(piece)
+    if last { whole.insert(i) }
+    while let ready = made[due], whole.contains(due) || ready.count >= 9600 {
+      let i = due, over = whole.contains(i)
+      made[i] = over ? nil : Data()
+      if over { due += 1 }
+      play(i, ready, last: over)
+      if !over { break }
     }
   }
 
@@ -129,21 +165,59 @@ enum Bell { case sent, back, low, urgent }
     return b
   }
 
-  private func play(_ i: Int, _ data: Data) {
-    let count = data.count / 2, mine = turn, piece = buffer(count + 2400)
+  private func play(_ i: Int, _ data: Data, last: Bool = true) {
+    let count = data.count / 2, tail = last ? 2400 : 0, mine = turn
+    if waiting.last != i {
+      waiting.append(i)
+      if waiting.count == 1 { now = parts[i]; started() }
+    }
+    if last { left -= 1 }
+    if count + tail == 0 { return }
+    let piece = buffer(count + tail)
     data.withUnsafeBytes { raw in for f in 0..<count { piece.floatChannelData![0][f] = Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: f * 2, as: Int16.self))) / 32768 } }
-    for f in count..<count + 2400 { piece.floatChannelData![0][f] = 0 }
-    left -= 1
-    waiting.append(parts[i])
-    if waiting.count == 1 { now = parts[i] }
+    for f in count..<count + tail { piece.floatChannelData![0][f] = 0 }
     mouth.scheduleBuffer(piece, completionCallbackType: .dataPlayedBack) { _ in
       DispatchQueue.main.async { MainActor.assumeIsolated {
-        guard self.turn == mine else { return }
+        guard self.turn == mine, last else { return }
         self.waiting.removeFirst()
-        if let next = self.waiting.first { self.now = next } else if self.left == 0 { self.stop() }
+        if let next = self.waiting.first { self.now = self.parts[next] } else if self.left == 0, !self.open { self.stop() } else { self.now = nil }
       } }
     }
   }
+}
+
+func freePort() -> Int {
+  let s = socket(AF_INET, SOCK_STREAM, 0)
+  defer { close(s) }
+  var at = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
+  at.sin_family = sa_family_t(AF_INET); at.sin_addr.s_addr = inet_addr("127.0.0.1")
+  _ = withUnsafeMutablePointer(to: &at) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, size) == 0 ? getsockname(s, $0, &size) : -1 } }
+  return Int(UInt16(bigEndian: at.sin_port))
+}
+
+func spokenBy(_ port: Int, _ voice: String, _ text: String, _ piece: @Sendable (Data) async -> Void) async -> Bool {
+  let mark = UUID().uuidString
+  var ask = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/tts")!, timeoutInterval: 15)
+  ask.httpMethod = "POST"
+  ask.setValue("multipart/form-data; boundary=\(mark)", forHTTPHeaderField: "Content-Type")
+  ask.httpBody = Data([("text", text), ("voice_url", voice)].map { "--\(mark)\r\nContent-Disposition: form-data; name=\"\($0)\"\r\n\r\n\($1)\r\n" }.joined().appending("--\(mark)--\r\n").utf8)
+  for _ in 0..<150 {
+    do {
+      let (bytes, back) = try await URLSession.shared.bytes(for: ask)
+      guard (back as? HTTPURLResponse)?.statusCode == 200 else { return false }
+      var some = Data(), seen = 0
+      for try await b in bytes {
+        seen += 1
+        if seen <= 44 { continue }
+        some.append(b)
+        if some.count == 4800 { await piece(some); some = Data() }
+      }
+      if some.count % 2 == 1 { some.removeLast() }
+      await piece(some)
+      return seen > 44
+    } catch let e as URLError where e.code == .cannotConnectToHost { try? await Task.sleep(for: .milliseconds(100)) } catch { return false }
+  }
+  return false
 }
 
 func memoryIsShort() -> Bool {

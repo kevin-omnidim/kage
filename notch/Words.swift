@@ -2,6 +2,9 @@ import Foundation
 
 let SPOKEN = 360
 
+let HANDED = "\n\nJust before this, answered by your quick voice"
+func ownWords(_ text: String) -> String { text.range(of: HANDED).map { String(text[..<$0.lowerBound]) } ?? text }
+
 func shownName(_ name: String, _ about: String?) -> String {
   if let about, let cut = about.range(of: " (address: \(name))"), about.distance(from: about.startIndex, to: cut.lowerBound) <= 24 { return String(about[..<cut.lowerBound]) }
   return name.prefix(1).uppercased() + name.dropFirst()
@@ -53,6 +56,7 @@ func spoken(_ text: String) -> String {
 
 func checkWords() {
   precondition(shownName("atlas", "Customer (address: atlas). Tickets.") == "Customer")
+  precondition(ownWords("🎙 Do it\(HANDED) from your notes:\n> x") == "🎙 Do it" && ownWords("Do it") == "Do it")
   precondition(shownName("soul", "The owner's own agent.") == "Soul")
   precondition(spoken("**Done.** See [the PR](https://x.y/1) and `a_b`") == "Done. See the PR and a_b.")
   precondition(spoken("Look:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nrm -rf\n```\n- one\n- two") == "Look: one. two.")

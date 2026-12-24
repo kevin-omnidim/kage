@@ -17,7 +17,7 @@ cp "$work/$voice/pocket-tts" "$app/Contents/Resources/"
 swiftc -O -target "$(uname -m)-apple-macosx26.0" -o "$app/Contents/MacOS/KageNotch" ./*.swift
 "$app/Contents/MacOS/KageNotch" --check
 cp Info.plist "$app/Contents/"
-cp voice.py "$app/Contents/Resources/"
+cp voice.py talk.ts talk-rules.ts "$app/Contents/Resources/"
 sips -s format icns -z 512 512 ../docs/brand/icon-mac.png --out "$app/Contents/Resources/AppIcon.icns" >/dev/null
 say="$app/Contents/Resources/pocket-tts"
 export say work

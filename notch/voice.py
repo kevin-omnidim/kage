@@ -133,7 +133,7 @@ while True:
     for i, part in enumerate(want["parts"]):
         if turn != newest: break
         try:
-            if not part["text"]: be(part["voice"], part["tone"]); continue
+            if not part["text"]: be(part["voice"], part["tone"]); tell(turn, i, b""); continue
             tell(turn, i, make(part["voice"], part["text"], part["tone"]))
         except Exception as e:
             print(e, file=sys.stderr)

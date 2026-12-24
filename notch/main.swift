@@ -55,6 +55,17 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.readKeys() } }
     notch.pointed = { [weak self] in self.map { $0.panel.frame.contains(NSEvent.mouseLocation) } ?? false }
     notch.tick()
+    if let files = Kage.env["KAGE_NOTCH_HEAR"] { rehearse(files.split(separator: ":").map(String.init)) }
+  }
+
+  private func rehearse(_ files: [String]) {
+    Task {
+      for file in files {
+        try? await Task.sleep(for: .seconds(Double(Kage.env["KAGE_NOTCH_GAP"] ?? "") ?? 9))
+        notch.listen(file: file)
+        notch.stopListening()
+      }
+    }
   }
 
   func readKeys() {
@@ -111,7 +122,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
     menu.addItem(withTitle: "Quit Kage Notch", action: #selector(NSApplication.terminate), keyEquivalent: "")
   }
   @objc func pickVoice(_ item: NSMenuItem) { if let p = item.representedObject as? [String] { notch.pick(p[1], for: p[0]) } }
-  func applicationWillTerminate(_: Notification) { notch.voice.quit() }
+  func applicationWillTerminate(_: Notification) { notch.voice.quit(); notch.talker.quit() }
   @objc func toggleLogin() {
     if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() } else { try? SMAppService.mainApp.register() }
   }

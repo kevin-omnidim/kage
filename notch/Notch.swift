@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 enum Mode { case hidden, small, peek, listen, sent, wait, say, card }
@@ -19,32 +20,45 @@ let SPOKEN_MARK = "🎙"
   @Published private(set) var topic: String?
   @Published private(set) var tone = "plain"
   private(set) var asked: Double?
-  let voice = Voice(), ear = Ear()
+  @Published private(set) var nudge: String?
+  @Published private(set) var answering = ""
+  let voice = Voice(), ear = Ear(), talker = Talker()
   var pointed: () -> Bool = { false }
   var notch = CGSize(width: 185, height: 32)
   private var from = 0.0, looks: [String: Int] = [:], follow: Task<Void, Never>?, fold: Task<Void, Never>?, gate: Task<Void, Never>?, missed: String?, unheard: Double?, again: (() -> Void)?, paused: Double?, take = 0, turns = 0, awaiting: Double?, said: String?, talkingTo = "", talkUntil = Date.distantPast
+  private var quickly: Int?, talked: [Line] = [], acked = false, cut = "", partial: AnyCancellable?, clock: [String: Int] = [:], idle = 0.0, looked = Date.distantPast, nudgeEnds = Date.distantPast
+
+  init() {
+    partial = ear.$heard.removeDuplicates().debounce(for: .milliseconds(250), scheduler: DispatchQueue.main).sink { [weak self] text in
+      guard let self, mode == .listen, !text.isEmpty, chat?.members == nil else { return }
+      talker.tell(["hear": text, "cut": cut])
+    }
+    talker.heard = { [weak self] in self?.told($0) }
+    voice.started = { [weak self] in self?.sounded() }
+  }
 
   var pending: [Chat] { chats.filter(\.pending).sorted { $0.waiting && !$1.waiting } }
   var chat: Chat? { chats.first { $0.id == shown } }
   var unread: Int { pending.reduce(0) { $0 + ($1.unread ?? 0) } }
-  var lines: [Line] { (page?.lines ?? []).filter { $0.at >= from && $0.by != "wake" } + (sending.map { [$0] } ?? []) }
+  var lines: [Line] { ((page?.lines ?? []) + talked).filter { $0.at >= from && $0.by != "wake" }.sorted { $0.at < $1.at } + (sending.map { [$0] } ?? []) }
   var size: CGSize {
     switch mode {
     case .hidden: notch
     case .small, .wait: CGSize(width: notch.width + 84, height: notch.height)
-    case .peek, .sent: CGSize(width: max(notch.width + 84, 400), height: notch.height + 44)
+    case .peek, .sent: CGSize(width: max(notch.width + 84, 400), height: notch.height + (nudge == nil ? 44 : 78))
     case .listen: CGSize(width: max(notch.width + 84, 440), height: notch.height + 44)
-    case .say: CGSize(width: max(notch.width + 84, 460), height: notch.height + 86)
+    case .say: CGSize(width: max(notch.width + 84, 460), height: notch.height + max(86, 50 + 18 * CGFloat(min(6, answering.count / 56 + 1))))
     case .card: CGSize(width: 480, height: notch.height + 122 + bodyHeight)
     }
   }
   func look(_ id: String) -> Int { looks[id] ?? chats.firstIndex { $0.id == id } ?? 0 }
   func voiceOf(_ id: String) -> String { voice.voice(of: id, look: look(id)) }
   func pick(_ name: String, for id: String) { voice.choose(name, for: id); voice.say([Part(who: id, text: "Hi \(owner), it's \(title(id))! This is how I sound when it all worked.", tone: "good")]) { _ in name } }
-  var owner: String { NSFullUserName().split(separator: " ").first.map(String.init) ?? "" }
+  var owner: String { ownerName() }
   func title(_ id: String) -> String { chats.first { $0.id == id }?.title ?? id }
 
   func tick() {
+    lookUp()
     guard let next = Kage.chats() else { return }
     if next == chats { return }
     let was = chats
@@ -56,7 +70,7 @@ let SPOKEN_MARK = "🎙"
     }
     if [.card, .listen, .sent, .wait, .say].contains(mode) || gate != nil || unheard != nil { missed = fresh?.id ?? missed; return }
     if let fresh, fresh.id == talkingTo, !fresh.waiting, Date() < talkUntil { return bring(fresh.id) }
-    if let fresh { peek(fresh) } else if pending.isEmpty { move(.hidden) } else if !pending.contains(where: { $0.id == shown }) { shown = pending[0].id }
+    if let fresh { nudge = nil; peek(fresh) } else if nudge != nil { return } else if pending.isEmpty { move(.hidden) } else if !pending.contains(where: { $0.id == shown }) { shown = pending[0].id }
   }
 
   private func move(_ to: Mode) { withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { mode = to } }
@@ -69,7 +83,7 @@ let SPOKEN_MARK = "🎙"
   }
 
   func open(_ id: String, aloud: Bool = true) {
-    drop(); voice.stop()
+    passed(opened: true); drop(); voice.stop()
     let unread = chats.first { $0.id == id }?.unread ?? 1
     shown = id; page = nil; problem = nil; sending = nil; answered = nil; awaiting = nil; heardIt(); topic = nil; from = 0; bodyHeight = 60
     move(.card)
@@ -105,7 +119,7 @@ let SPOKEN_MARK = "🎙"
   }
 
   private func heardIt() { unheard = nil; again = nil }
-  private func drop() { follow?.cancel(); fold?.cancel(); gate?.cancel(); gate = nil }
+  private func drop() { quickly = nil; talker.tell(["stop": true]); follow?.cancel(); fold?.cancel(); gate?.cancel(); gate = nil }
 
   func close() {
     drop(); voice.stop(); awaiting = nil; heardIt()
@@ -116,16 +130,18 @@ let SPOKEN_MARK = "🎙"
   }
 
   func clickedAway() { if mode == .card { if voice.speaking { move(.say) } else { close() } } }
-  func clicked() { if mode == .say { move(.card) } else if [.small, .peek, .sent, .wait].contains(mode) { open(shown) } }
+  func clicked() { if nudge != nil, [.small, .peek].contains(mode) { sayNudge() } else if mode == .say { move(.card) } else if [.small, .peek, .sent, .wait].contains(mode) { open(shown) } }
 
-  func listen() {
+  func listen(file: String? = nil) {
     if ![.card, .say, .sent, .wait].contains(mode), unheard == nil { shown = chats.first { $0.name == "soul" }?.id ?? chats.first?.id ?? "" }
     if shown.isEmpty { return }
     if mode != .listen { paused = awaiting }
-    drop(); voice.stop(); note = nil; awaiting = nil; take += 1
+    cut = voice.now?.text ?? ""
+    passed(opened: true); drop(); voice.stop(); note = nil; awaiting = nil; take += 1
     move(.listen)
-    voice.warm(voiceOf(shown))
-    do { try ear.start(names: chats.map(\.title) + ["Kage"] + Kage.words()) } catch { tell(error.localizedDescription) }
+    voice.warmQuick()
+    if chat?.members == nil { talker.tell(["warm": shown]) }
+    do { try ear.start(names: chats.map(\.title) + ["Kage"] + Kage.words(), file: file) } catch { tell(error.localizedDescription) }
   }
 
   func cancelListening() { ear.cancel(); if mode == .listen { giveUp() } }
@@ -140,6 +156,7 @@ let SPOKEN_MARK = "🎙"
   func stopListening() {
     if mode != .listen || note != nil { return ear.cancel() }
     let id = shown, mine = take
+    if ear.heard.contains(" "), chat?.members == nil { talker.tell(["hear": ear.heard, "cut": cut]) }
     Task {
       do {
         let text = try await ear.finish()
@@ -160,12 +177,21 @@ let SPOKEN_MARK = "🎙"
     let now = Date().timeIntervalSince1970 * 1000
     page = nil; problem = nil; sending = nil; answered = nil; said = nil; bodyHeight = 60
     from = min(now - 5000, unheard ?? now); awaiting = now; asked = now; heardIt(); talkingTo = id; talkUntil = Date() + 1800; topic = text
+    acked = false; answering = ""; clock = ["words": since(ear.ended)]
     voice.ring(.sent)
     move(.sent)
     fold?.cancel()
     fold = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled, mode == .sent { move(.wait) } }
+    if chat?.members == nil, let turn = talker.answer(text, cut: cut) {
+      quickly = turn
+      follow = Task { try? await Task.sleep(for: .seconds(12)); if !Task.isCancelled, quickly == turn { quickly = nil; handOver(id, text, text) } }
+    } else { handOver(id, text, text) }
+  }
+
+  private func handOver(_ id: String, _ text: String, _ whole: String) {
+    follow?.cancel()
     follow = Task {
-      do { try await Kage.bot("say", id, "\(SPOKEN_MARK) \(text)") } catch {
+      do { try await Kage.bot("say", id, "\(SPOKEN_MARK) \(whole)") } catch {
         drafts[id] = text
         open(id, aloud: false)
         problem = error.localizedDescription
@@ -175,18 +201,93 @@ let SPOKEN_MARK = "🎙"
     }
   }
 
+  private func since(_ then: Date) -> Int { Int(Date().timeIntervalSince(then) * 1000) }
+
+  private func told(_ s: Said) {
+    if let text = s.nudge, let bot = s.bot { return speakUp(bot, text) }
+    guard let id = s.id, id == quickly else { return }
+    if let text = s.say {
+      if answering.isEmpty { voice.openMouth(); tone = "plain"; clock["thought"] = since(ear.ended); fold?.cancel(); move(.say) }
+      answering += (answering.isEmpty ? "" : " ") + text
+      voice.add(Part(who: shown, text: numbersInWords(plain(text))), voice: voiceOf(shown))
+    }
+    guard s.done == true else { return }
+    follow?.cancel(); quickly = nil
+    let now = Date().timeIntervalSince1970 * 1000, text = topic ?? ""
+    if answering.isEmpty { return handOver(shown, text, s.work ?? text) }
+    voice.closeMouth()
+    talked = talked.suffix(20) + (s.work == nil ? [Line(by: "you", text: text, at: self.asked ?? now)] : []) + [Line(by: "bot", text: answering, at: s.work == nil ? now : now + 1500)]
+    talkUntil = Date() + 1800
+    if let work = s.work {
+      acked = true
+      handOver(shown, text, work)
+      fold = Task {
+        while voice.speaking, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        try? await Task.sleep(for: .seconds(1))
+        if !Task.isCancelled, mode == .say, awaiting != nil { move(.wait) }
+      }
+    } else {
+      awaiting = nil
+      closeAfterSpeech()
+    }
+  }
+
+  private func sounded() {
+    guard clock["words"] != nil, clock["sound"] == nil else { return }
+    clock["sound"] = since(ear.ended)
+    Kage.keepTime(clock)
+  }
+
+  private func lookUp() {
+    let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!), back = idle > 1200 && quiet < 30
+    if quiet > idle || back || quiet < 5 { idle = quiet }
+    if nudge != nil, Date() > nudgeEnds { passed(opened: false); if [.small, .peek].contains(mode) { close() } }
+    guard back || Date().timeIntervalSince(looked) > 60, quiet < 60, [.hidden, .small].contains(mode), gate == nil, nudge == nil, !microphoneInUse(), let soul = chats.first(where: { $0.name == "soul" }) else { return }
+    looked = Date()
+    talker.tell(["check": soul.id, "back": back])
+  }
+
+  private func speakUp(_ bot: String, _ text: String) {
+    guard [.hidden, .small].contains(mode), gate == nil, !microphoneInUse() else { return }
+    nudge = text; shown = bot; nudgeEnds = Date() + 600
+    voice.ring(.back)
+    move(.peek)
+    fold?.cancel()
+    fold = Task { try? await Task.sleep(for: .seconds(15)); if !Task.isCancelled, mode == .peek, nudge != nil { move(.small) } }
+  }
+
+  private func passed(opened: Bool) {
+    guard let text = nudge else { return }
+    nudge = nil
+    talker.tell(["check": shown, "nudged": text, "opened": opened])
+  }
+
+  private func sayNudge() {
+    guard let text = nudge else { return }
+    passed(opened: true)
+    drop(); page = nil; tone = "plain"; topic = "something I noticed"; asked = nil
+    from = Date().timeIntervalSince1970 * 1000
+    talked = talked.suffix(20) + [Line(by: "bot", text: text, at: from)]
+    answering = text
+    voice.say(sentences(numbersInWords(text)).map { Part(who: shown, text: $0) }, quick: true, voice: voiceOf)
+    move(.say)
+    read(shown, unread: 0, aloud: false)
+    closeAfterSpeech()
+  }
+
   private func hearBack(_ page: Page, _ asked: Double) {
     let mine = page.lines.last { $0.by == "you" && $0.at >= asked - 5000 }, since = mine?.at ?? asked, now = Date().timeIntervalSince1970 * 1000
     let back = page.lines.last { $0.by != "you" && $0.by != "wake" && $0.at >= since }
     self.page = page
     if page.card == nil, page.state != "idle" || back == nil {
-      if let back, back.say == nil, said == nil, now - asked < LATE * 1000, !microphoneInUse() { said = back.text; voice.say([Part(who: shown, text: spoken(back.text))], voice: voiceOf) }
-      if page.state == "idle", now - asked > 90_000 { awaiting = nil; if [.sent, .wait].contains(mode) { close() } }
+      if let back, !acked, back.say == nil, said == nil, now - asked < LATE * 1000, !microphoneInUse() { said = back.text; voice.say([Part(who: shown, text: spoken(back.text))], voice: voiceOf) }
+      if page.state == "idle", now - asked > 90_000 { awaiting = nil; if [.sent, .wait, .say].contains(mode) { close() } }
       return
     }
     awaiting = nil
     talkUntil = Date() + 1800
     if page.card == nil, let back, back.say == nil, back.text == said { move(.card); return closeAfterSpeech() }
+    if let back { talker.tell(["told": back.text]) }
     deliver(back, mine, asked)
   }
 
@@ -212,7 +313,7 @@ let SPOKEN_MARK = "🎙"
     topic = first?.topic ?? question.map { briefly($0.text) }
     unheard = line?.at ?? asked
     again = { [weak self] in self?.deliver(line, question, asked, back: back) }
-    voice.warm(voiceOf(first?.who ?? id), tone)
+    if late { voice.warm(voiceOf(first?.who ?? id), tone) } else { voice.warmQuick() }
     fold?.cancel(); gate?.cancel()
     gate = Task {
       let began = Date()
@@ -220,9 +321,10 @@ let SPOKEN_MARK = "🎙"
       while true {
         let any = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!), typed = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
         let now = moment(late: late, urgent: tone == "urgent", call: microphoneInUse(), idle: any, typed: typed, waited: Date().timeIntervalSince(began), away: away)
-        if now == .now { break }
+        let held = voice.speaking || late && !voice.ready && Date().timeIntervalSince(began) < 12
+        if now == .now, !held { break }
         if now == .away { away = true }
-        if late { if mode != .small { move(.small) } } else if mode != .card { move(.card) }
+        if voice.speaking {} else if late { if mode != .small { move(.small) } } else if mode != .card { move(.card) }
         try? await Task.sleep(for: .milliseconds(400))
         if Task.isCancelled { return }
       }
@@ -235,7 +337,8 @@ let SPOKEN_MARK = "🎙"
       }
       parts += says.flatMap { a in sentences(a.text).map { Part(who: a.who ?? id, text: $0, tone: a.tone) } }
       if parts.isEmpty { if let newer = page?.lines.last(where: { $0.by != "you" && $0.by != "wake" }) { deliver(newer, question, asked, back: back) } else { close() }; return }
-      voice.say(parts, voice: voiceOf)
+      answering = ""
+      voice.say(parts, quick: !late, voice: voiceOf)
       if late || page?.card != nil { voice.ring(tone == "urgent" ? .urgent : tone == "bad" ? .low : .back) }
       move(late && page?.card == nil ? .say : .card)
       closeAfterSpeech()
