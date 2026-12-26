@@ -1,4 +1,5 @@
 import { askedByOwner } from '../core/gate.ts'
+import { spokenIn } from '../core/talk.ts'
 import type { Task } from '../core/task.ts'
 import { answerLines, isLearnable, openTypedAsks, ownerWords, reachForm, type TrustMode } from '../core/trust.ts'
 import type { Ledgers } from '../runtime/ledger.ts'
@@ -8,13 +9,13 @@ type Options = {
   store: Store; ledgers: Ledgers; mode: () => TrustMode; event: (detail: string) => void; now?: () => number
 }
 
-const typedByOwner = (t: Task) => askedByOwner(t) && !t.handoff && t.meta.channel !== 'voice'
+const typedByOwner = (t: Task) => askedByOwner(t) && !t.handoff && t.meta.channel !== 'voice' && spokenIn(t.content) === undefined
 
 export function trustHub(o: Options) {
   const now = () => o.now?.() ?? Date.now()
   function learn(key: string, t: Task) {
     const words = ownerWords(t.content)
-    const asks = words === undefined ? [] : openTypedAsks(o.ledgers.text('waiting'), key)
+    const asks = words === undefined ? [] : openTypedAsks(o.ledgers.text('waiting'), key).filter(a => !t.oneAnswer || a.what === t.answers)
     if (!asks.length) return
     const lines = answerLines(asks, words!)
     for (const a of asks) {

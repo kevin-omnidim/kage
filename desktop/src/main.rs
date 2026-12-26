@@ -5,21 +5,17 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, LogicalPosition, Manager, TitleBarStyle, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tauri_plugin_notification::NotificationExt;
+mod notifications;
+mod signin;
+use signin::signed_in_url;
 
 type KageOrigin = Arc<Mutex<Option<String>>>;
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![alert, badge])
+        .invoke_handler(tauri::generate_handler![alert, badge, notification_status, notification_settings, notification_chat])
         .setup(|app| {
-            let taps = app.handle().clone();
-            let _ = app.notification().on_action(move |action| {
-                if let Some(key) = action.notification().and_then(|n| n.extra().get("key")).and_then(|v| v.as_str()) {
-                    focus_chat(&taps, key);
-                }
-            });
+            notifications::listen(app.handle());
             let resources = app.path().resource_dir()?;
             let kage: KageOrigin = Arc::default();
             let allowed = kage.clone();
@@ -37,7 +33,7 @@ fn main() {
                 })
                 .on_page_load(move |window, load| {
                     if load.event() == PageLoadEvent::Finished && is_starting_page(load.url()) {
-                        open_signed_in(window, resources.clone(), kage.clone());
+                        open_signed_in(window, resources.clone(), kage.clone(), load.url().fragment() == Some(USE_THIS_APP));
                     }
                 })
                 .build()?;
@@ -48,19 +44,40 @@ fn main() {
 }
 
 #[tauri::command]
-fn alert(app: AppHandle, title: String, body: String, key: Option<String>) -> Result<(), String> {
-    let mut builder = app.notification().builder().title(title).body(body);
-    if let Some(key) = key {
-        builder = builder.extra("key", key);
-    }
-    builder.show().map_err(|e| e.to_string())
+async fn alert(plan: serde_json::Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || notifications::send(plan.to_string()))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn notification_status(request: bool) -> Result<&'static str, String> {
+    tauri::async_runtime::spawn_blocking(move || notifications::permission(request))
+        .await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn notification_settings() -> Result<(), String> {
+    let status = Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=dev.kage.app")
+        .status().map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err("Could not open System Settings".into()) }
 }
 
 fn open_chat_eval(key: &str) -> String {
     format!("kageOpenChat({})", serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into()))
 }
 
+static PENDING: Mutex<Option<String>> = Mutex::new(None);
+
+#[tauri::command]
+fn notification_chat(opened: Option<String>) -> Option<String> {
+    let mut pending = PENDING.lock().ok()?;
+    if opened.is_some() && *pending == opened { pending.take(); }
+    pending.clone()
+}
+
 fn focus_chat(app: &AppHandle, key: &str) {
+    if let Ok(mut pending) = PENDING.lock() { *pending = Some(key.to_owned()); }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -89,19 +106,29 @@ fn open_in_browser(url: &Url) -> bool {
     false
 }
 
-fn open_signed_in(window: WebviewWindow, resources: PathBuf, kage: KageOrigin) {
-    std::thread::spawn(move || match signed_in_url(&resources) {
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
+}
+
+const USE_THIS_APP: &str = "use-this-app";
+
+fn open_signed_in(window: WebviewWindow, resources: PathBuf, kage: KageOrigin, chosen: bool) {
+    std::thread::spawn(move || match signed_in_url(&resources, chosen, |step| { let _ = window.eval(format!("showStep({})", quoted(step))); }) {
         Ok(url) => {
             if let Ok(mut origin) = kage.lock() {
                 *origin = Some(url.origin().ascii_serialization());
             }
             let _ = window.navigate(url);
         }
-        Err(reason) => {
-            let quoted = serde_json::to_string(&reason).unwrap_or_else(|_| "\"\"".into());
-            let _ = window.eval(format!("showFailure({quoted})"));
+        Err(failure) => {
+            let _ = window.eval(format!("showFailure({}, {}, {})", quoted(&failure.reason), failure.details, failure.choose));
         }
     });
+}
+
+fn entry_in(root: &Path, resources: &Path) -> PathBuf {
+    let own = root == resources.join("kage");
+    root.join(if own { "src/cli/desktop.ts" } else { "src/cli/app.ts" })
 }
 
 fn kage_root_in(resources: &Path, kage_home: Option<&str>, home: Option<&str>) -> PathBuf {
@@ -123,24 +150,6 @@ fn kage_root_in(resources: &Path, kage_home: Option<&str>, home: Option<&str>) -
 
 fn kage_root(resources: &Path) -> PathBuf {
     kage_root_in(resources, std::env::var("KAGE_HOME").ok().as_deref(), std::env::var("HOME").ok().as_deref())
-}
-
-fn signed_in_url(resources: &Path) -> Result<Url, String> {
-    let out = Command::new(resources.join("node/bin/node"))
-        .arg(kage_root(resources).join("src/cli/app.ts"))
-        .arg("url")
-        .output()
-        .map_err(|e| format!("Kage could not run its own Node: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    let url = Url::parse(String::from_utf8_lossy(&out.stdout).trim())
-        .map_err(|_| "Kage answered with a link it could not read.".to_string())?;
-    if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") {
-        Ok(url)
-    } else {
-        Err("Kage answered with a link outside this Mac.".into())
-    }
 }
 
 #[cfg(test)]
@@ -194,6 +203,22 @@ mod tests {
         let bundled = base.join("bundle-resources");
         assert_eq!(kage_root_in(&bundled, None, Some(home.to_str().unwrap())), bundled.join("kage"));
         assert_eq!(kage_root_in(&bundled, None, None), bundled.join("kage"));
+    }
+
+    #[test]
+    fn only_the_bundled_copy_installs_and_a_checkout_runs_as_before() {
+        let resources = Path::new("/a/Kage.app/Contents/Resources");
+        assert!(entry_in(&resources.join("kage"), resources).ends_with("src/cli/desktop.ts"));
+        assert!(entry_in(Path::new("/h/kage"), resources).ends_with("src/cli/app.ts"));
+    }
+
+    #[test]
+    fn a_late_acknowledgment_preserves_the_latest_notification() {
+        *PENDING.lock().unwrap() = Some("mac:second".into());
+        assert_eq!(notification_chat(None).as_deref(), Some("mac:second"));
+        assert_eq!(notification_chat(Some("mac:first".into())).as_deref(), Some("mac:second"));
+        assert_eq!(notification_chat(Some("mac:second".into())), None);
+        assert_eq!(notification_chat(None), None);
     }
 
     #[test]

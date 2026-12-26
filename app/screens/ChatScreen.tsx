@@ -1,56 +1,41 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Shell, type SideParts } from '../design/Shell.tsx';
-import { CodeBlock } from '../design/Chat.tsx';
+import { accentOf, chatIcon } from './chat-look.ts';
+import { Icon } from '../design/Icon.tsx';
+import { Sheet } from '../design/Dialog.tsx';
 import { Composer } from '../design/Composer.tsx';
 import { IconButton } from '../design/Button.tsx';
-import { Glyph } from '../design/Glyph.tsx';
 import { Menu } from '../design/Menu.tsx';
 import type { Manage } from './useManage.ts';
-import { PanelBody, PanelHead, PanelLine, PanelSection } from '../design/Panel.tsx';
 import { MAIN_CHAT, isSlackThreadKey, type AppCard, type ChatEntry } from '../../src/core/app-contract.ts';
-import { act, chatItems, type ChatItem, type Note, type WorkStep } from '../hub-client/chat.ts';
-import { uploadFile } from '../hub-client/upload.ts';
-import { useAttachments } from '../design/useAttachments.ts';
-import { chatKeyOf, rowId, type SideRow, type Sidebar } from '../hub-client/sidebar.ts';
-import { Body, PROBLEMS, Waits, HomeSections, useWaits } from './ChatBody.tsx';
-import { DetailsPanel, useSpend } from './Details.tsx';
+import { act, chatItems, type Note } from '../hub-client/chat.ts';
+import { outbox } from './app-outbox.ts';
+import { placeIn, stillWaiting, type Ask } from './outbox.ts';
+import { chatKeyOf, nothingListed, type SideRow, type Sidebar } from '../hub-client/sidebar.ts';
+import { Body, PROBLEMS, TroubleNotes } from './ChatBody.tsx';
+import { Waits } from './WaitCards.tsx';
+import { useWaits } from './useWaits.ts';
+import { quietLine } from './chat-quiet.ts';
+import { ChatEmpty } from '../design/Thread.tsx';
+import { usePhone } from '../design/phone.ts';
+import { DetailsBody, detailsTitle } from './Details.tsx';
 import { useChatLog, type ChatState } from './useChatLog.ts';
-import { readPref, writePref } from '../host/prefs.ts';
+import { useJump } from './useJump.ts';
+import { AwaySummary } from './AwaySummary.tsx';
+import { seenAt as readSeen } from './SidebarNav.tsx';
+import { readPref } from '../host/prefs.ts';
+import { CLAUDE_MISSING, ClaudeMissing } from './ClaudeMissing.tsx';
+import { FirstWords, useAccept, useFirstOffer } from './FirstJob.tsx';
+import type { Claude } from './useClaude.ts';
 import styles from './App.module.css';
-
-type Work = Extract<ChatItem, { kind: 'work' }>;
-
-function StepDetail({ step }: { step: WorkStep }) {
-  const result = step.result;
-  const shots = result?.images ? `${result.images} screenshot${result.images === 1 ? '' : 's'}` : undefined;
-  return (
-    <PanelSection title={step.title ? `${step.tool} · ${step.title}` : step.tool} aside={shots}>
-      <CodeBlock code={step.detail} wrap />
-      {!result && <PanelLine mark="work">Running</PanelLine>}
-      {result && result.failed && <PanelLine mark="failed">Failed</PanelLine>}
-      {result?.text && <CodeBlock code={result.text} wrap />}
-    </PanelSection>
-  );
-}
-
-function StepsView({ works, onBack, onClose }: { works: Work[]; onBack: () => void; onClose: () => void }) {
-  const title = works.length === 1 ? works[0]!.summary : 'Every step';
-  return (
-    <>
-      <PanelHead title={title} aside={works.length === 1 ? works[0]!.took : undefined} onBack={onBack} onClose={onClose} />
-      <PanelBody>{works.flatMap(w => w.steps).map(step => <StepDetail key={step.id} step={step} />)}</PanelBody>
-    </>
-  );
-}
-
-type Send = { sending: boolean; problem?: string };
-type Pending = { text: string; session?: string; askedAt: number; held?: true };
+import { HUB_DOWN } from '../hub-client/words.ts';
+import { StartKage } from './StartKage.tsx';
 
 function useStopKeys(working: boolean, stop: () => void) {
   useEffect(() => {
     if (!working) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || document.querySelector('[role="dialog"]')) return;
       if (!(event.key === '.' && event.metaKey)) return;
       event.preventDefault();
       stop();
@@ -60,73 +45,32 @@ function useStopKeys(working: boolean, stop: () => void) {
   }, [working, stop]);
 }
 
-const DETAILS_KEY = 'kage.details';
-function useDetailsOpen() {
-  const [open, setOpen] = useState(() => readPref(DETAILS_KEY) === 'open');
-  const set = useCallback((next: boolean) => {
-    setOpen(next);
-    writePref(DETAILS_KEY, next ? 'open' : 'closed');
-  }, []);
-  const hide = useCallback(() => setOpen(false), []);
-  return [open, set, hide] as const;
-}
-
 const ago = (meta: string) => (/^\d+[mh]$/.test(meta) ? `asked ${meta} ago` : meta === 'now' ? 'asked just now' : `asked ${meta}`);
 
-function heading(row: SideRow): { title: string; sub?: string } {
+function heading(row: SideRow, name: string): { title: string; sub?: string } {
   switch (row.kind) {
-    case 'main': return { title: 'Kage' };
+    case 'main': return { title: name };
     case 'needs': { const place = row.place ?? row.sub; return { title: row.title, sub: place ? `${place} · ${ago(row.meta)}` : ago(row.meta) }; }
     default: return { title: row.title, sub: row.sub };
   }
 }
 
-type Props = { side: SideParts; manage: Manage; row: SideRow; sidebar: Sidebar; asks: readonly SideRow[]; cards: AppCard[]; notes: Note[]; names: Record<string, string>; onOpen: (row: SideRow & { opening?: true }) => void; onAnswered: (id: string) => void; onConnectors?: () => void; runnerFix?: string; hubOffline?: string };
+type Props = { list?: { asked: boolean; show: (on: boolean) => void }; onStarted: () => void; side: SideParts; manage: Manage; row: SideRow; sidebar: Sidebar; asks: readonly SideRow[]; cards: AppCard[]; notes: Note[]; names: Record<string, string>; onOpen: (row: SideRow & { opening?: true }) => void; onConnectors?: () => void; runnerFix?: string; hubOffline?: string; talkBar?: ReactNode; onTalk?: ((key: string, title: string) => void) | undefined; name: string; mark: string; claude?: Claude | undefined; onAdvance?: (row: SideRow) => void; onLeft?: (() => void) | undefined };
 
-
-function useTell(key: string, draft: string, asked: number, session: string | undefined, clearDraft: (sentRaw: string) => void, onOpen: Props['onOpen']) {
-  const activeSend = useRef<symbol | undefined>(undefined);
-  useEffect(() => () => { activeSend.current = undefined; }, [key]);
-  const [send, setSend] = useState<Send>({ sending: false });
-  const [pendings, setPendings] = useState<Record<string, Pending>>({});
-  const attach = useAttachments();
-  useEffect(() => { setSend({ sending: false }); attach.clear(); }, [key, attach.clear]);
-  async function tell() {
-    const raw = draft, text = raw.trim();
-    if (send.sending || (!text && !attach.files.length)) return;
-    const request = activeSend.current = Symbol();
-    setSend(s => ({ ...s, sending: true, problem: undefined }));
-    const refs: string[] = [];
-    for (const file of attach.files) {
-      const up = await uploadFile(key, file);
-      if (activeSend.current !== request) return;
-      if ('why' in up) { setSend({ sending: false, problem: `Could not attach ${file.name}. ${up.why}` }); return; }
-      refs.push(up.ref);
-    }
-    const r = await act(isSlackThreadKey(key) ? 'discuss' : 'tell', { key, text, ...(refs.length && { refs }) });
-    if (activeSend.current !== request) return;
-    if (r.ok) {
-      clearDraft(raw);
-      attach.clear();
-      if (r.key && r.key !== key) onOpen({ kind: 'chat', key: r.key, opening: true, title: 'Private chat', connector: 'mac', mark: r.held ? 'held' : 'queued', meta: '' });
-      else if (text) setPendings(p => ({ ...p, [key]: { text, session, askedAt: asked, ...(r.held && { held: r.held }) } }));
-    }
-    setSend(s => ({ ...s, sending: false, ...(r.ok ? {} : { problem: r.why }) }));
-  }
-  const stop = () => void act('end', { key, cut: true }).then(r => setSend(s => ({ ...s, problem: r.ok ? undefined : r.why })));
-  return { send, pending: pendings[key], tell, stop, attach };
-}
-
-function useDrafts(key: string) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+function useTell(key: string, asks: readonly Ask[], asked: number, session: string | undefined, onOpen: Props['onOpen']) {
+  const out = useSyncExternalStore(outbox.watch, () => outbox.of(key)), { draft, held, problem } = out;
+  const here = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const saved = readPref(`kage.draft.${key}`);
-    if (saved) setDrafts(d => (d[key] === undefined ? { ...d, [key]: saved } : d));
+    here.current = key;
+    return () => { here.current = undefined; };
   }, [key]);
-  useEffect(() => {
-    for (const [k, v] of Object.entries(drafts)) writePref(`kage.draft.${k}`, v || undefined);
-  }, [drafts]);
-  return [drafts, setDrafts] as const;
+  async function tell(readyMade?: string) {
+    const started = await outbox.send(key, { asks, asked, session }, readyMade);
+    if (started && here.current === key) onOpen({ kind: 'chat', key: started.key, opening: true, title: 'Private chat', connector: 'mac', mark: started.held ? 'held' : 'queued', meta: '' });
+  }
+  const stop = () => void act('end', { key, cut: true }).then(r => outbox.setProblem(key, r.ok ? undefined : r.why));
+  const attach = { ...held, add: (files: File[]) => outbox.addFiles(key, files), remove: (index: number) => outbox.removeFile(key, index) };
+  return { draft, write: (text: string) => outbox.write(key, text), sending: held.sending, problem, out, tell, stop, attach };
 }
 
 function useSeen(key: string) {
@@ -144,69 +88,83 @@ function workingOf(row: SideRow, entries: readonly ChatEntry[]) {
   return row.mark === 'needs' && entries.some(e => e.kind === 'step' && !resultIds.has(e.id));
 }
 
-function troubleOf(problem: ChatState['problem'], sendProblem: string | undefined, runnerFix: string | undefined, hubOffline: string | undefined): [string | undefined, string | undefined] {
+function troubleOf(problem: ChatState['problem'], sendProblem: string | undefined, runnerFix: string | undefined, hubOffline: string | undefined, name: string): [string | undefined, string | undefined] {
   const offline = hubOffline ?? (problem && problem.kind !== 'failed' ? PROBLEMS[problem.kind] : undefined);
   const failedWhy = problem?.kind === 'failed' ? problem.why : undefined;
-  return [offline, offline ?? failedWhy ?? sendProblem ?? (runnerFix ? `Kage can't run Claude Code right now. ${runnerFix}` : undefined)];
+  return [offline, offline ?? failedWhy ?? sendProblem ?? (runnerFix ? `${name} can't run Claude Code right now. ${runnerFix}` : undefined)];
 }
 
-export function ChatScreen({ side, manage, row, sidebar, asks, cards, notes, names, onOpen, onAnswered, onConnectors, runnerFix, hubOffline }: Props) {
+const isArchived = (sidebar: Sidebar, row: SideRow) => row.kind === 'chat' && sidebar.archived.some(r => r.kind === 'chat' && r.key === row.key);
+
+function useLeaves(left: { key: string } | undefined, key: string, onLeft: (() => void) | undefined) {
+  const seen = useRef(left);
+  useEffect(() => {
+    if (left === seen.current) return;
+    seen.current = left;
+    if (left?.key === key) onLeft?.();
+  }, [left]);
+}
+
+function useOpenWork(key: string) {
+  const [open, setOpen] = useState<string>();
+  useEffect(() => setOpen(undefined), [key]);
+  return [open, setOpen] as const;
+}
+
+export function ChatScreen({ list, side, manage, row, sidebar, asks, cards, notes, names, onOpen, onConnectors, runnerFix, hubOffline, onStarted, talkBar, onTalk, name, mark, claude, onAdvance = onOpen, onLeft }: Props) {
   const key = chatKeyOf(row, sidebar.known);
-  const state = useChatLog(key);
+  const state = useChatLog(key, side.phone !== undefined);
   const entries = state.log?.entries ?? [];
   const working = workingOf(row, entries);
   const items = chatItems(entries, working, key === MAIN_CHAT ? notes : []);
-  const asked = entries.filter(e => e.kind === 'asked').length;
-  const [drafts, setDrafts] = useDrafts(key);
-  const draft = drafts[key] ?? '';
-  const { send, pending: sentPending, tell, stop, attach } = useTell(key, draft, asked, state.log?.session, sentRaw => setDrafts(d => (d[key] === sentRaw ? { ...d, [key]: '' } : d)), onOpen);
+  const found = useJump(key, state, items);
+  const mine = entries.flatMap(e => (e.kind === 'asked' ? [{ at: e.at, text: e.text }] : []));
+  const { draft, write, sending, problem: sendProblem, out, tell, stop, attach } = useTell(key, mine, placeIn(entries, mine), state.log?.session, onOpen);
   const seenAt = useSeen(key);
-  const [autoPanel, setAutoPanel] = useState(true);
-  const [steps, setSteps] = useState<string>();
-  const [detailsOpen, setDetailsOpen, hideDetails] = useDetailsOpen();
-  const works = items.filter((i): i is Work => i.kind === 'work');
-  const shownSteps = steps === 'all' ? works : works.filter(w => w.key === steps);
-  const pending = sentPending && sentPending.session === state.log?.session && asked <= sentPending.askedAt ? sentPending : undefined;
-
-  useEffect(() => { setSteps(undefined); setAutoPanel(true); }, [key]);
-
-  const panelOpen = shownSteps.length > 0 || detailsOpen || (autoPanel && (row.kind === 'job' || row.kind === 'kagelet'));
+  const [openWork, toggleWork] = useOpenWork(key);
+  const phone = usePhone();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  useEffect(() => setDetailsOpen(false), [key]);
+  const sent = stillWaiting(out, { session: state.log?.session, asks: mine }), pending = sent.at(-1);
   useStopKeys(working, stop);
-
-  const waits = useWaits(sidebar, asks, cards, row, key, Boolean(pending), onOpen, onAnswered);
-  const questions = waits.questions;
-  const hint = isSlackThreadKey(key) ? 'Private chat with Kage' : working ? 'Enter sends · Shift+Enter new line · ⌘. stops work' : 'Enter to send · Shift+Enter for a new line';
-  const waitsNode = <Waits full={waits.full} pointers={waits.pointers} answered={Boolean(pending && questions.length)} done={waits.done} row={row} inboxState={waits.inboxState} onInbox={waits.inboxAct} onOpen={onOpen} onAnsweredCard={waits.advanceAfterCard} draft={draft} chatKey={key} onPick={text => { setDrafts(d => ({ ...d, [key]: text })); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-composer]')?.focus()); }} />;
-  const spend = useSpend();
-  const troubleRows = sidebar.connectors.filter(c => c.meta === 'trouble');
-  const waitedIds = new Set(waits.full.flatMap(w => { const t = w.row ?? w.need; return t ? [rowId(t)] : []; }));
-  const busyRow = (r: SideRow) => r.mark === 'work' || r.mark === 'queued' || r.mark === 'held';
-  const workingRows = [...sidebar.chats.flatMap(g => g.rows), ...sidebar.jobs, ...sidebar.kagelets].filter(r => busyRow(r) && !waitedIds.has(rowId(r)));
-  const homeBefore = row.kind === 'main' ? (<>{waitsNode}<HomeSections troubleRows={troubleRows} workingRows={workingRows} spend={spend} onOpen={onOpen} onConnectors={onConnectors} /></>) : undefined;
-  const after: ReactNode[] = row.kind === 'main' ? [] : [waitsNode];
-  const [offline, troubleLine] = troubleOf(state.problem, send.problem, runnerFix, hubOffline);
-  const { title, sub } = heading(row);
-  const panel = shownSteps.length
-    ? <StepsView works={shownSteps} onBack={() => { setSteps(undefined); setDetailsOpen(true); }} onClose={() => { setSteps(undefined); setDetailsOpen(false); }} />
-    : <DetailsPanel row={{ ...row, key }} entries={entries} whole={state.log ? state.log.from === 0 : undefined} cards={cards} sidebar={sidebar} needs={asks} onOpen={onOpen} onSteps={() => setSteps('all')} onClose={() => setDetailsOpen(false)} />;
-  const rowMenu = manage.menuFor(row, false);
-  const more = rowMenu && <Menu items={rowMenu} trigger={<IconButton label="More"><Glyph name="dots" /></IconButton>} />;
-  const toggle = <IconButton label={panelOpen ? 'Hide details' : 'Show details'} pressed={panelOpen} onClick={() => { if (panelOpen) { setAutoPanel(false); hideDetails(); setSteps(undefined); } else setDetailsOpen(true); }}><Glyph name="panel" /></IconButton>;
+  const waits = useWaits({ sidebar, asks, cards, row, chat: key, pendingSent: Boolean(pending && !pending.sending), onAdvance, phone: side.phone !== undefined });
+  const fill = (text: string) => { write(draft.trim() ? `${draft.trimEnd()}\n${text}` : text); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-composer]')?.focus()); };
+  const waitsNode = <Waits key="waits" stack={waits.stack} row={row} onOpen={onOpen} />;
+  const trouble = row.kind === 'main' ? <TroubleNotes rows={sidebar.connectors.filter(c => c.meta === 'trouble')} onConnectors={onConnectors} /> : undefined;
+  const [offline, troubleLine] = troubleOf(state.problem, sendProblem, runnerFix, hubOffline, name);
+  const { title, sub } = heading(row, name);
+  const signedOut = claude && CLAUDE_MISSING[claude.state];
+  const rowMenu = manage.menuFor(row, isArchived(sidebar, row), key);
+  useLeaves(manage.left, row.key, onLeft);
+  const more = rowMenu && <Menu items={rowMenu} trigger={<IconButton label="More"><Icon name="dots" size={18} /></IconButton>} />;
+  const runLabel = row.kind === 'job' || row.kind === 'kagelet' ? row.title : undefined;
+  const first = useFirstOffer({ offer: !phone && row.kind === 'main' && !asks.length && !cards.length && !signedOut && !offline && !sendProblem, loaded: Boolean(state.log), messages: entries.length, earlier: Boolean(state.log && (state.log.from > 0 || state.log.prev)), sending: sending || Boolean(pending) });
+  const offered = useAccept(first?.offer?.task, task => void tell(task));
+  const line = runLabel ? `${runLabel} has not run here yet.` : 'No messages yet.';
+  const quiet = first ? undefined : phone ? <ChatEmpty title="No messages yet">{runLabel ? line : row.kind === 'main' ? `Ask ${name} to do something.` : 'Send one to start.'}</ChatEmpty> : <p className={styles.quiet}>{line}</p>;
   return (
     <Shell
       side={side}
+      accent={accentOf(key)}
+      icon={row.kind === 'main' ? 'kage' : chatIcon(row, key)}
       title={title}
-      sub={sub}
-      tools={<>{more}{toggle}</>}
+      sub={row.kind === 'needs' ? sub : undefined}
+      onDetails={() => setDetailsOpen(true)}
+      tools={more}
+      editName={row.typed}
+      onRenamed={manage.renaming === row.key ? typed => manage.rename(row, typed) : undefined}
+      arriving={first && list && !list.asked && nothingListed(sidebar) ? { onList: () => list.show(true) } : undefined}
       composer={<>
-        {troubleLine && <div className={styles.statusbar} role="alert">{troubleLine}</div>}
-        <Composer value={draft} onChange={v => setDrafts(d => ({ ...d, [key]: v }))} onSend={() => void tell()} onStop={stop} attach={attach} working={working} busy={send.sending} hint={offline ? undefined : hint} placeholder={questions.length && !pending ? 'Answer Kage' : row.kind === 'main' ? 'Ask kage to do something' : 'Reply to Kage'} offline={offline} focusOn={key} />
+        {claude && <ClaudeMissing claude={claude} name={name} />}
+        {troubleLine && !signedOut && !(phone && offline) && <div className={styles.statusbar} role="alert">{troubleLine}{offline === HUB_DOWN && <StartKage onStarted={onStarted} />}</div>}
+        {found.say && <div className={styles.statusbar} role="status">{found.say}</div>}
+        {first && <FirstWords mark={mark} offer={first.offer} />}
+        {talkBar}
+        <Composer onTalk={onTalk && (() => onTalk(key, heading(row, name).title))} value={draft} onChange={write} onSend={() => void tell()} onStop={stop} attach={attach} working={working} busy={sending} hint={!offline && isSlackThreadKey(key) ? 'Only you see this chat. Enter sends.' : undefined} placeholder={waits.questions.length && !pending ? `Answer ${name}` : row.kind === 'main' ? `Message ${name}` : isSlackThreadKey(key) ? `Reply privately to ${name}` : `Reply to ${name}`} offline={offline} focusOn={key} offer={offered} />
       </>}
-      panel={panel}
-      panelOpen={panelOpen}
-      onClosePanel={() => { if (shownSteps.length) setSteps(undefined); else { setAutoPanel(false); hideDetails(); } }}
     >
-      <Body state={state} items={items} working={working} pending={pending} open={steps} onOpen={k => setSteps(s => (s === k ? undefined : k))} before={homeBefore} onContinue={detail => { setDrafts(d => ({ ...d, [key]: detail ? `Please continue. The last step failed: ${detail}` : 'Please continue from where you stopped.' })); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-composer]')?.focus()); }} after={after} names={id => names[id]} waiting={waits.mine.length} seenAt={seenAt} seenKey={key} seenFloor={row.at ?? 0} runLabel={row.kind === 'job' || row.kind === 'kagelet' ? row.title : undefined} runKind={row.kind === 'job' || row.kind === 'kagelet' ? row.kind : undefined} quiet={row.kind === 'kagelet' || row.kind === 'job' ? `${row.title} has not run here yet.` : row.kind === 'main' ? 'No messages yet. Ask kage to do something.' : 'No messages yet.'} />
+      <Body state={state} mark={found.mark} items={items} working={working} pending={pending} queued={sent.slice(0, -1)} open={openWork} onOpen={toggleWork} before={trouble} onContinue={detail => fill(detail ? `Please continue. The last step failed: ${detail}` : 'Please continue from where you stopped.')} after={[waitsNode, ...(phone && row.kind === 'main' ? [<AwaySummary key="away" sidebar={sidebar} seen={readSeen} onSelect={onOpen} />] : [])]} names={id => names[id]} waiting={waits.mine.length} seenAt={seenAt} seenKey={key} seenFloor={row.at ?? 0} runLabel={runLabel} who={name} quiet={quietLine({ loaded: Boolean(state.log), items: items.length, cards: waits.stack, sending: sending || Boolean(pending), text: quiet })} />
+      <Sheet open={detailsOpen} onOpenChange={setDetailsOpen} title={title} description={detailsTitle(row)}><DetailsBody row={{ ...row, key }} entries={entries} whole={state.log ? state.log.from === 0 : undefined} cards={cards} sidebar={sidebar} needs={asks} onOpen={to => { setDetailsOpen(false); onOpen(to); }} /></Sheet>
     </Shell>
   );
 }

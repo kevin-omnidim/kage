@@ -63,7 +63,7 @@ test("a kagelet's details are read at the boundary: bad runs are dropped, and a 
   const body = { type: 'kageletInfo', name: 'seo', job: 'track rank', objective: 'rank top 3', runs: [{ at: 1, usd: 0.2, status: 'ok', report: 'rank 3' }, { at: 'x' }, { at: 2, usd: 0, status: 'weird', report: '' }] }
   assert.deepEqual(readKageletInfo(200, body), { kind: 'info', info: { name: 'seo', job: 'track rank', objective: 'rank top 3', runs: [{ at: 1, usd: 0.2, status: 'ok', report: 'rank 3' }] } })
   assert.deepEqual(readKageletInfo(403, { refused: 'no kagelet is named seo' }), { kind: 'failed', why: 'No kagelet is named seo.' })
-  assert.deepEqual(readKageletInfo(200, { name: 'seo' }), { kind: 'failed', why: 'Kage sent something the app could not show. Try again, or update with kage update.' })
+  assert.deepEqual(readKageletInfo(200, { name: 'seo' }), { kind: 'failed', why: 'Kage sent something the app could not show. Try again. If it stays, open Settings, then Kage, then More options, and press Update.' })
 })
 
 test("today's spend is read at the boundary, and the average is left out when Kage has none", () => {
@@ -76,4 +76,9 @@ test("today's spend is read at the boundary, and the average is left out when Ka
 test('the names Kage knows are read at the boundary, keeping only Slack ids with a name', () => {
   assert.deepEqual(readPeople(200, { type: 'people', names: { U0TEST1: 'Bo Test', U0TEST2: 7, nope: 'x' } }), { U0TEST1: 'Bo Test' })
   assert.deepEqual(readPeople(401, null), {})
+})
+
+test('a kagelet report and goal show emoji', () => {
+  const read = readKageletInfo(200, { name: 'digest', job: 'do :bug:', objective: ':dart: fewer bugs', runs: [{ at: 1, usd: 0, status: 'ok', report: ':white_check_mark: done' }] })
+  assert.deepEqual(read.kind === 'info' && [read.info.objective, read.info.runs[0]!.report], ['🎯 fewer bugs', '✅ done'])
 })

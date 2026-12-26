@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { ALIASES, checkSettings, settingTier, Config, diff, fromEnv, KEYS, Secrets, toEnv, unknownEnv, unknownNames } from '../config.ts'
 import { parseEnv } from '../settings.ts'
 
-const NOT_SETTINGS = ['KAGE_BIN', 'KAGE_OUTPUT_CHARS', 'KAGE_CALL_CODE', 'KAGE_CALL_PHONE', 'KAGE_CALL_REASON', 'KAGE_CALL_WHO', 'KAGE_CLAUDE', 'KAGE_DIR', 'KAGE_ENV', 'KAGE_GIT_URL', 'KAGE_JOB_ID', 'KAGE_JOB_STATE_DIR', 'KAGE_KEYS_SOCK', 'KAGE_KEYS_TOKEN', 'KAGE_LINK_TOKEN','KAGE_MEETBOT_HUB', 'KAGE_MEETBOT_PIPELINE', 'KAGE_MEETBOT_PIPELINE_KEY', 'KAGE_MEETBOT_TOKEN', 'KAGE_PANE_SETTINGS', 'KAGE_READ_TOKEN', 'KAGE_REF','KAGE_SESSION', 'KAGE_SETUP_WAIT', 'KAGE_SLACK_API', 'KAGE_SSM_SHIM', 'KAGE_SSM_SOCK', 'KAGE_SSM_TOKEN', 'KAGE_TARBALL', 'KAGE_THREAD']
+const NOT_SETTINGS = ['KAGE_APP_PORT_FROM', 'KAGE_APP_REPORT', 'KAGE_HOME', 'KAGE_BIN', 'KAGE_OUTPUT_CHARS', 'KAGE_CALL_CODE', 'KAGE_CALL_PHONE', 'KAGE_CALL_REASON', 'KAGE_CALL_WHO', 'KAGE_CLAUDE', 'KAGE_DIR', 'KAGE_ENV', 'KAGE_GIT_URL', 'KAGE_JOB_ID', 'KAGE_JOB_STATE_DIR', 'KAGE_KEYS_SOCK', 'KAGE_KEYS_TOKEN', 'KAGE_LINK_TOKEN','KAGE_MEETBOT_HUB', 'KAGE_MEETBOT_PIPELINE', 'KAGE_MEETBOT_PIPELINE_KEY', 'KAGE_MEETBOT_TOKEN', 'KAGE_PANE_SETTINGS', 'KAGE_READ_TOKEN', 'KAGE_REF','KAGE_SERVICE_NAME', 'KAGE_SESSION', 'KAGE_SETUP_WAIT', 'KAGE_SLACK_API', 'KAGE_SSM_SHIM', 'KAGE_SSM_SOCK', 'KAGE_SSM_TOKEN', 'KAGE_TALK_CLAUDE', 'KAGE_TALK_OWNER', 'KAGE_TARBALL', 'KAGE_THREAD']
 
 const FULL = `KAGE_NAME=kage
 KAGE_RUNTIME=tmux
@@ -158,6 +158,14 @@ KAGE_SMS_FROM=+14155550100
 KAGE_SMS_PORT=8794
 KAGE_APP_PORT=8799
 KAGE_APP_NOTIFICATIONS=off
+KAGE_TALK=on
+KAGE_TALK_VOICE=aiden
+KAGE_TALK_HOST=my-pc
+KAGE_TALK_FOLDER=kage-voice
+KAGE_TALK_LANGUAGE=en_IN
+KAGE_TALK_MODEL=opus
+KAGE_TALK_PER_HOUR=200
+KAGE_TALK_KEEP_WARM=10
 KAGE_SMS_PER_HOUR=40
 KAGE_SMS_PER_MINUTE=20
 KAGE_SMS_PUBLIC_URL=https://kage.example.test/sms
@@ -311,7 +319,7 @@ describe('people and the registry', () => {
   test('each teammate is one entry: a Slack user, an email, or both, with trust on the entry', () => {
     const c = Config.parse({ version: 1, people: { teammates: [{ user: 'UTEST0001', email: 'a@example.test', trusted: true }, { email: 'b@example.test' }, { user: 'UTEST0002' }] } })
     const ok = checkSettings(c, { slack: { app: 'a', user: 'u', bot: 'b' } })
-    assert.deepEqual(ok, { name: 'kage', teammates: ['UTEST0001', 'UTEST0002'], trusted: ['UTEST0001'], emails: ['a@example.test', 'b@example.test'], apps: [], slack: true })
+    assert.deepEqual(ok, { name: 'kage', teammates: ['UTEST0001', 'UTEST0002'], trusted: ['UTEST0001'], emails: ['a@example.test', 'b@example.test'], apps: [] })
     assert.throws(() => Config.parse({ version: 1, people: { teammates: [{}] } }), /teammates/)
     assert.throws(() => Config.parse({ version: 1, people: { teammates: [{ email: 'b@example.test', trusted: true }] } }), /teammates/)
     assert.throws(() => Config.parse({ version: 1, people: { teammates: [{ email: 'not an address' }] } }), /teammates/)
@@ -338,11 +346,7 @@ describe('what the hub needs to run', () => {
   })
   test('a good config gives the name and both people lists, an agent as app:owner:tag', () => {
     const config = Config.parse({ version: 1, people: { teammates: [{ user: 'UTEST0001' }], agents: [{ app: 'ATEST0001', owner: 'UTEST0001', tag: 'UTEST0003' }, { app: 'ATEST0009' }] } })
-    assert.deepEqual(checkSettings(config, secrets), { name: 'kage', teammates: ['UTEST0001'], trusted: [], emails: [], apps: ['ATEST0001:UTEST0001:UTEST0003', 'ATEST0009'], slack: true })
-    const web = { version: 1, connectors: { web: { port: 9100 } } } as Config
-    assert.equal((checkSettings(web, { webToken: 't' }) as { slack: boolean }).slack, false)
-    assert.match((checkSettings(web, {}) as { error: string }).error, /slack\.user/)
-    assert.match((checkSettings(web, { webToken: 't', slack: { bot: 'b' } }) as { error: string }).error, /slack\.user/)
+    assert.deepEqual(checkSettings(config, secrets), { name: 'kage', teammates: ['UTEST0001'], trusted: [], emails: [], apps: ['ATEST0001:UTEST0001:UTEST0003', 'ATEST0009'] })
   })
   test('a missing token is refused by its path, and a bad name by itself', () => {
     assert.match((checkSettings({ version: 1 }, { slack: { app: 'a', bot: 'b' } }) as { error: string }).error, /slack\.user/)
@@ -390,10 +394,10 @@ describe('docs/settings.md', () => {
 
 describe('which keys a session may change on its own', () => {
   test('limits, models, AFK, Jev thresholds, job lanes, tripwire numbers, ports and the browser block list are safe', () => {
-    for (const k of ['waiting.expireHours', 'jobs.dailyUsd', 'top.threadCostBar', 'kagelets.max', 'kagelets.dailyUsd', 'kagelets.totalDailyUsd', 'kagelets.chainUsd', 'kagelets.needsPerDay', 'kagelets.measureMinutes', 'kagelets.trendRuns', 'kagelets.turnStallMinutes', 'kagelets.incidentsPerHour', 'afk.on', 'afk.model', 'harness.jobModel', 'harness.jobFreshEvery', 'harness.jobCarry', 'harness.jobCarryChars', 'harness.rotateTokens', 'harness.jobLaneDefault', 'harness.jobCatchUpHours', 'harness.jobCatchUpStaggerSeconds', 'jev.threshold', 'jev.model', 'tripwires.timeoutSec', 'tripwires.maxKb', 'tripwires.failPing', 'tripwires.patternMax', 'tripwires.lineMax', 'tripwires.maxPosts', 'tripwires.catchUpMax', 'tripwires.seenMax', 'tripwires.hookPerHour', 'connectors.voice.port', 'connectors.voice.max', 'connectors.github.perHour', 'connectors.browser.port', 'connectors.whatsapp.model', 'connectors.whatsapp.hookPort', 'connectors.whatsapp.checkMinutes']) assert.equal(settingTier(k), 'safe', k)
+    for (const k of ['talk.voice', 'talk.language', 'app.notifications', 'waiting.expireHours', 'jobs.dailyUsd', 'top.threadCostBar', 'kagelets.max', 'kagelets.dailyUsd', 'kagelets.totalDailyUsd', 'kagelets.chainUsd', 'kagelets.needsPerDay', 'kagelets.measureMinutes', 'kagelets.trendRuns', 'kagelets.turnStallMinutes', 'kagelets.incidentsPerHour', 'afk.on', 'afk.model', 'harness.jobModel', 'harness.jobFreshEvery', 'harness.jobCarry', 'harness.jobCarryChars', 'harness.rotateTokens', 'harness.jobLaneDefault', 'harness.jobCatchUpHours', 'harness.jobCatchUpStaggerSeconds', 'jev.threshold', 'jev.model', 'tripwires.timeoutSec', 'tripwires.maxKb', 'tripwires.failPing', 'tripwires.patternMax', 'tripwires.lineMax', 'tripwires.maxPosts', 'tripwires.catchUpMax', 'tripwires.seenMax', 'tripwires.hookPerHour', 'connectors.voice.port', 'connectors.voice.max', 'connectors.github.perHour', 'connectors.browser.port', 'connectors.whatsapp.model', 'connectors.whatsapp.hookPort', 'connectors.whatsapp.checkMinutes']) assert.equal(settingTier(k), 'safe', k)
   })
   test('anything that grants power needs the owner: people, a command, a connector on, harness, and any key not listed', () => {
-    for (const k of ['people.teammates', 'people.agents', 'askOtherAgents', 'connectors.call.command', 'connectors.browser.ask', 'kagelets.dbRead.command', 'kagelets.dbRead.maxRows', 'dbRead.routes', 'dbRead.routes.prod', 'dbRead.teammateRoutes', 'dbRead.maxRows', 'kagelets.release', 'dream.startHour', 'kagelets.reviewsPerDay', 'kagelets.reviewModel', 'kagelets.reviewMinVerdicts', 'kagelets.reviewMinAgreement', 'kagelets.reviewEvidenceDays', 'kagelets.denyHoldDays', 'connectors.commands', 'connectors.email.on', 'connectors.voice.on', 'connectors.whatsapp.on', 'connectors.whatsapp.hookHost', 'harness.maxSessions', 'harness.sandbox', 'harness.pluginsOff', 'dream.minChats', 'dream.minConfidence', 'dream.maxNew', 'dream.maxOutdated', 'harness.route', 'harness.cwd', 'autoUpdate', 'name', 'connectors.email.address', 'jev.agents', 'connectors.browser.block', 'sharedTools', 'tripwires.on', 'tripwires.env', 'tripwires.hookPort', 'tripwires.hookHost', 'connectors.github.approve', 'connectors.github.approve.policyRepo']) assert.equal(settingTier(k), 'power', k)
+    for (const k of ['talk.host', 'talk.folder', 'talk.model', 'people.teammates', 'people.agents', 'askOtherAgents', 'connectors.call.command', 'connectors.browser.ask', 'kagelets.dbRead.command', 'kagelets.dbRead.maxRows', 'dbRead.routes', 'dbRead.routes.prod', 'dbRead.teammateRoutes', 'dbRead.maxRows', 'kagelets.release', 'dream.startHour', 'kagelets.reviewsPerDay', 'kagelets.reviewModel', 'kagelets.reviewMinVerdicts', 'kagelets.reviewMinAgreement', 'kagelets.reviewEvidenceDays', 'kagelets.denyHoldDays', 'connectors.commands', 'connectors.email.on', 'connectors.voice.on', 'connectors.whatsapp.on', 'connectors.whatsapp.hookHost', 'harness.maxSessions', 'harness.sandbox', 'harness.pluginsOff', 'dream.minChats', 'dream.minConfidence', 'dream.maxNew', 'dream.maxOutdated', 'harness.route', 'harness.cwd', 'autoUpdate', 'name', 'connectors.email.address', 'jev.agents', 'connectors.browser.block', 'sharedTools', 'tripwires.on', 'tripwires.env', 'tripwires.hookPort', 'tripwires.hookHost', 'connectors.github.approve', 'connectors.github.approve.policyRepo']) assert.equal(settingTier(k), 'power', k)
   })
   test('secrets, the schema version and unplaced env lines are never settable, and a prototype path is refused', () => {
     for (const k of ['secrets', 'secrets.slack.bot', 'version', 'unknown', 'unknown.KAGE_X', '__proto__.x', 'harness.__proto__.x', 'constructor.prototype.x', '']) assert.equal(settingTier(k), 'never', k)
@@ -411,4 +415,10 @@ describe('a secrets.json from an older Kage', () => {
   test('still loads when it holds the GitHub token the old connector used, so the hub keeps starting', () => {
     assert.equal(Secrets.safeParse({ githubToken: 'ghp_old', githubSecret: 's' }).success, true)
   })
+})
+
+test('a config saved when talks still had a speed loads, without the speed', () => {
+  const c = Config.parse({ version: 1, talk: { speed: 'smart', fastModel: 'haiku', voice: 'aiden' } })
+  assert.deepEqual(c.talk, { voice: 'aiden' })
+  assert.throws(() => Config.parse({ version: 1, talk: { sped: 'smart' } }), /sped/)
 })

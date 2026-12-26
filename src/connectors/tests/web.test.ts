@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { connectWeb } from '../web.ts'
+import { connectWeb, keepWebNotice } from '../web.ts'
 import type { Task } from '../../core/task.ts'
 
 const port = 19000 + Math.floor(Math.random() * 1000), TOKEN = 'web-token-123456'
@@ -84,8 +84,7 @@ test('approvals: a tool call waits in its chat until the owner answers once; not
   assert.equal((await yes(true)).status, 200); assert.deepEqual(verdicts, [['req1', 'allow']])
   assert.equal((await yes(false)).status, 404)
   assert.deepEqual(verdicts, [['req1', 'allow']])
-  const { offlineSlack } = await import('../slack-offline.ts')
-  await offlineSlack('kage', DIR).notifyOwner('Could not start a session for web chat.')
+  keepWebNotice(DIR, 'Could not start a session for web chat.')
   const n = await (await call('/web/notices')).json() as { notices: { text: string }[]; next: number }
   assert.equal(n.notices[0]!.text, 'Could not start a session for web chat.'); assert.equal(n.next, 1)
 })

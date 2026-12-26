@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askedByOwner, lowestSender, mayStop, classify, findPeople, plainName, quoteMessage, senderOf, taskAsOwner, taskLine, teammateOf, validName, withoutInvisible } from '../gate.ts'
+import { askedByOwner, allAskedBy, lowestSender, mayStop, whatStops, classify, findPeople, plainName, quoteMessage, senderOf, taskAsOwner, taskLine, teammateOf, validName, withoutInvisible } from '../gate.ts'
 import { safeReply } from '../outbound.ts'
 
 const OWNER = 'UOWNER001'
@@ -260,14 +260,22 @@ describe('replies in an approval card thread', () => {
       assert.deepEqual(reply(text), { kind: 'card', request_id: card }, text)
     }
   })
-  test('under a card the first word decides and a pasted code is ignored: yes with an older card\'s code answers this card (#74)', () => {
-    assert.deepEqual(reply('yes vbhio'), { kind: 'verdict', request_id: card, behavior: 'allow' })
+  test('a yes with another card\'s code approves nothing, and a no with any code still denies (#74)', () => {
+    assert.deepEqual(reply('yes vbhio'), { kind: 'card', request_id: card })
     assert.deepEqual(reply('no vbhio'), { kind: 'verdict', request_id: card, behavior: 'deny' })
   })
   test('a yes with more words after it is not an approval: it stays on the card, so the owner answers plainly', () => {
     for (const text of ['yes don\'t', 'ok but no', 'go away', 'yes, but run the tests first', 'sure, after lunch'])
       assert.deepEqual(reply(text), { kind: 'card', request_id: card }, text)
-    for (const text of ['yes', 'Yes!', 'ok.', 'go ahead', 'approve', 'yes vbhio'])
+    for (const text of ['yes', 'Yes!', 'ok.', 'go ahead', 'approve', 'yes aekbe'])
+      assert.deepEqual(reply(text), { kind: 'verdict', request_id: card, behavior: 'allow' }, text)
+  })
+  test('a question, a condition or a new instruction that opens with a yes word approves nothing', () => {
+    for (const text of ['ok, what does it cost?', 'ok?', 'yes if tests pass', 'yes, we need to do X', 'go with the second', 'ok makes sense', 'yes\nbut not on prod', 'yes later', 'yes\nlater', 'ok maybe', 'yes run the tests', 'approve the other one', 'yes only staging', 'yes pause', 'yes abort', 'ok check', 'ok lekin', 'ok\nsorry', 'ok once approved', 'ok once the pr approved', 'yes and merge the pr', 'yes, and…'])
+      assert.deepEqual(reply(text), { kind: 'card', request_id: card }, text)
+  })
+  test('a yes with only polite or go-ahead words after it still approves', () => {
+    for (const text of ['yes please', 'Yes, go ahead.', 'ok do it', 'sure, run it now', 'go for it', 'approved, thanks!', 'yes :+1:', 'yes once', 'yes, once please', 'yes proceed', 'ok ship it', 'yes go ahead and merge', 'ok cool', 'ok fine', 'ok thank you', 'yes - go ahead', 'yes…', 'yes ✅', 'yes 👍🏽', 'ok :+1::skin-tone-2:', 'yes, aekbe'])
       assert.deepEqual(reply(text), { kind: 'verdict', request_id: card, behavior: 'allow' }, text)
   })
   test('under a card, only the owner\'s own typed reply answers: not an edit, a bot, an app post or a teammate', () => {
@@ -467,5 +475,34 @@ describe('who may stop a thread', () => {
     assert.equal(mayStop(MATE, OWNER, starters, 'C1:5.5'), true)
     assert.equal(mayStop(MATE, OWNER, starters, 'C1:9.9'), false)
     assert.equal(mayStop('UOTHER001', OWNER, starters, 'C1:5.5'), false)
+  })
+})
+
+describe('a teammate may end a running turn that holds only their own requests', () => {
+  const MATE = 'U0TEST1', OTHER = 'U0TEST2'
+  const theirs = (o: object = {}) => ({ type: 'task' as const, content: 'x', fromOwner: false, from: MATE, meta: { channel: 'C0TEST1', thread_ts: '5.5', place: '#ops', permalink: '' }, origin: { channel: 'C0TEST1', ts: '5.5' }, ...o })
+
+  test('every request is theirs', () => {
+    assert.equal(allAskedBy(MATE, [theirs(), theirs({ trusted: MATE })]), true)
+  })
+  test("one request from someone else, the owner, a job, an agent, a kagelet or an unknown sender is enough to refuse", () => {
+    for (const other of [{ from: OTHER }, { from: 'UOWNER', fromOwner: true }, { job: 'J1' }, { scheduled: true }, { agent: { app: 'A0TEST1', person: MATE } }, { need: { name: 'n', id: '1' } }, { handoff: { chain: 'c', message: 'm', hops: 1 } }, { from: undefined }, { from: undefined, content: `Teammate task (${MATE}, Sam, not the owner): x` }])
+      assert.equal(allAskedBy(MATE, [theirs(), theirs(other)]), false, JSON.stringify(other))
+  })
+  test('no request and no sender are both refused', () => {
+    assert.equal(allAskedBy(MATE, []), false)
+    assert.equal(allAskedBy('', [theirs({ from: '' })]), false)
+  })
+  test('the owner and the teammate who started the thread stop the thread, anyone else at most their own turn', () => {
+    const starters = new Map([['C0TEST1:5.5', MATE]])
+    assert.equal(whatStops('UOWNER', 'UOWNER', starters, 'C0TEST1:5.5', () => false), 'thread')
+    assert.equal(whatStops(MATE, 'UOWNER', starters, 'C0TEST1:5.5', () => false), 'thread')
+    assert.equal(whatStops(OTHER, 'UOWNER', starters, 'C0TEST1:5.5', () => true), 'turn')
+    assert.equal(whatStops(OTHER, 'UOWNER', starters, 'C0TEST1:5.5', () => false), undefined)
+  })
+  test("a stuck side lane offers only a stop of the thread, never of the teammate's own turn in the main lane", () => {
+    const starters = new Map([['C0TEST1:5.5', MATE]])
+    assert.equal(whatStops(OTHER, 'UOWNER', starters, 'C0TEST1:5.5#side-1', () => true), undefined)
+    assert.equal(whatStops(MATE, 'UOWNER', starters, 'C0TEST1:5.5#side-1', () => false), 'thread')
   })
 })

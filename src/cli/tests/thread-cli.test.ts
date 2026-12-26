@@ -44,7 +44,7 @@ function world(t: { after: (f: () => void) => void }, told: Told = () => ({ ok: 
   store.seen('C0TEST1:5.5', parseSessionKey('C0TEST1:5.5')!.conversation, '#general', 2_000)
   store.seen('C0TEST1:7.7', parseSessionKey('C0TEST1:7.7')!.conversation, '#general-ops', 1_000)
   writeFileSync(join(project, 'sess-a.jsonl'), replyLine('an old reply'))
-  const d = new Dispatcher<ToSession>({ start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => true }, { max: 4, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'sess-a' })
+  const d = new Dispatcher<ToSession>({ start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => true }, { max: 4, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'sess-a' })
   d.task('C0TEST1:5.5', task('work'), 0)
   d.connect('C0TEST1:5.5', () => {})
   const w = {
@@ -61,7 +61,7 @@ function world(t: { after: (f: () => void) => void }, told: Told = () => ({ ok: 
       c.stdin.end(input ?? '')
     }),
   }
-  const meta = threadMeta({ store, known: k => k in store.sessions(), end: k => { w.ended.push(k) }, erase: k => eraseThread({ store, project, files: join(dir, 'files') }, k), live: at.live ?? (() => false), kageletsAt: at.kageletsAt ?? (() => []), ownerChat: () => at.ownerChat })
+  const meta = threadMeta({ store, ledgers: { text: () => '', add: () => {} }, known: k => k in store.sessions(), end: k => { w.ended.push(k) }, erase: k => eraseThread({ store, project, files: join(dir, 'files') }, k), live: at.live ?? (() => false), kageletsAt: at.kageletsAt ?? (() => []), ownerChat: () => at.ownerChat })
   const hub = listenForSessions(join(dir, 'router.sock'), d, {
     ownerKey: KEY, thread: meta.command, threads: () => threadRows(savedThreadsIn(join(dir, 'kage.db')), d.status(0), () => undefined, meta.table()), mail: () => {}, wa: () => {}, voice: () => {}, sms: () => {}, gh: () => {}, failed: () => {}, schedules: { add: () => undefined, remove: () => {} },
     tell: (key, text) => { w.told.push(`${key} ${text}`); return told(key, text, w) },
@@ -271,7 +271,7 @@ test('a connected app sees a CLI archive on its event stream', { timeout: 15_000
   const dist = join(w.home, 'dist')
   mkdirSync(dist)
   writeFileSync(join(dist, 'index.html'), '<!doctype html>')
-  const bridge = appBridge({ port: 0, sock: join(w.dir, 'router.sock'), ownerKey: KEY, dist, files: join(w.home, 'files'), eventsEveryMs: 50 })
+  const bridge = appBridge({ port: 0, sock: join(w.dir, 'router.sock'), ownerKey: KEY, dist, code: 'test-code', files: join(w.home, 'files'), eventsEveryMs: 50 })
   const port = await bridge.listening
   t.after(bridge.close)
   const minted = JSON.parse((await call(port, 'POST', '/mint', { authorization: `Bearer ${appToken(KEY)}` })).body) as { url: string }

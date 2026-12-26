@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ChatEntry } from '../../../src/core/app-contract.ts'
 import { MAIN_CHAT, type AppCard } from '../../../src/core/app-contract.ts'
-import { cardsIn, chatItems, earlierJoin, joinPage, readCards, readChatPage, readAct, readNotes, thinking, whyRefused, dayDividers, type ChatItem, type ChatLog } from '../chat.ts'
+import { act, cardsIn, chatItems, earlierJoin, joinPage, readCards, readChatPage, readAct, readNotes, thinking, whyRefused, dayDividers, type ChatItem, type ChatLog } from '../chat.ts'
+import { firstUnseen } from '../unseen.ts'
 import { readUpload } from '../upload.ts'
 import { seenMark } from '../sidebar.ts'
 
@@ -79,7 +80,7 @@ test('an earlier page goes in front of the log and moves its start back, and one
 test('an earlier page from the predecessor session goes in front and becomes the walk', () => {
   const log: ChatLog = { session: 's-new', next: 30, from: 0, prev: 's-old', entries: [asked('late')] }
   assert.deepEqual(earlierJoin(log, { session: 's-old', next: 12, from: 4, prev: 's-older', entries: [asked('old tail')] }),
-    { session: 's-new', next: 30, from: 4, walk: 's-old', prev: 's-older', entries: [asked('old tail'), asked('late')] })
+    { session: 's-new', next: 30, from: 4, walk: 's-old', walked: ['s-old'], prev: 's-older', entries: [asked('old tail'), asked('late')] })
   assert.equal(earlierJoin(log, { session: 's-other', next: 9, from: 0, entries: [asked('other')] }), undefined)
   const atStart: ChatLog = { session: 's-new', next: 30, from: 12, entries: [asked('late')] }
   assert.deepEqual(earlierJoin(atStart, { session: 's-new', next: 12, from: 0, prev: 's-old', entries: [asked('head')] }),
@@ -88,7 +89,7 @@ test('an earlier page from the predecessor session goes in front and becomes the
 
 test('an upload answer gives the saved ref, and every failure says why in plain words', () => {
   assert.deepEqual(readUpload(200, { ref: 'f/a.png', name: 'a.png', type: 'image/png', size: 3 }), { ref: 'f/a.png' })
-  assert.deepEqual(readUpload(401, null), { why: 'Signed out. Run kage app in your terminal to sign in again.' })
+  assert.deepEqual(readUpload(401, null), { why: 'The app is signed out. Quit the Kage app and open it again. A browser page cannot start Kage by itself.' })
   assert.deepEqual(readUpload(413, { error: 'too large' }), { why: 'That file is over the 25 MB limit.' })
   const unsaved = (r: ReturnType<typeof readUpload>) => ('why' in r ? r.why : '')
   assert.match(unsaved(readUpload(200, { nope: true })), /could not be saved/i)
@@ -104,7 +105,7 @@ test('a chat answer is read at the boundary: bad entries are dropped, and each s
   assert.deepEqual(readChatPage(401, null), { kind: 'signed-out' })
   assert.deepEqual(readChatPage(503, null), { kind: 'hub-down' })
   assert.deepEqual(readChatPage(403, { refused: 'no chat has that key' }), { kind: 'failed', why: 'No chat has that key.' })
-  assert.deepEqual(readChatPage(200, { session: 's1' }), { kind: 'failed', why: 'Kage sent something the app could not show. Try again, or update with kage update.' })
+  assert.deepEqual(readChatPage(200, { session: 's1' }), { kind: 'failed', why: 'Kage sent something the app could not show. Try again. If it stays, open Settings, then Kage, then More options, and press Update.' })
 })
 
 const card = (id: string, key: string): AppCard => ({ id, key, tool: 'Bash', preview: 'ls', at: 1, always: false, title: 'ls' })
@@ -113,7 +114,7 @@ test('the open cards are read at the boundary: bad rows are dropped, and each st
   assert.deepEqual(readCards(200, { type: 'cards', rows: [card('a', 'k1'), { id: 'b', key: 'k1' }, { ...card('c', 'k1'), always: 'yes' }, { ...card('d', 'k1'), title: 7 }, 'junk'] }), { kind: 'cards', cards: [card('a', 'k1')] })
   assert.deepEqual(readCards(401, null), { kind: 'signed-out' })
   assert.deepEqual(readCards(503, null), { kind: 'hub-down' })
-  assert.deepEqual(readCards(200, { rows: 'x' }), { kind: 'failed', why: 'Kage sent something the app could not show. Try again, or update with kage update.' })
+  assert.deepEqual(readCards(200, { rows: 'x' }), { kind: 'failed', why: 'Kage sent something the app could not show. Try again. If it stays, open Settings, then Kage, then More options, and press Update.' })
 })
 
 test('a chat shows the cards of every session it opens, and the pinned Kage chat shows every card, since Slack posted them all to the owner', () => {
@@ -146,7 +147,7 @@ test("Kage's notes are read at the boundary: bad rows are dropped, and trouble r
   assert.deepEqual(readNotes(200, { type: 'notes', rows: [{ at: 1, text: 'ok' }, { at: '1', text: 'x' }, { at: 2 }] }), { kind: 'notes', notes: [{ at: 1, text: 'ok', kind: 'notice' }] })
   assert.deepEqual(readNotes(200, { rows: [{ at: 1, text: 'Slack is down', kind: 'incident' }, { at: 2, text: 'odd', kind: 'gossip' }] }), { kind: 'notes', notes: [{ at: 1, text: 'Slack is down', kind: 'incident' }, { at: 2, text: 'odd', kind: 'notice' }] })
   assert.deepEqual(readNotes(401, null), { kind: 'signed-out' })
-  assert.deepEqual(readNotes(200, {}), { kind: 'failed', why: 'Kage sent something the app could not show. Try again, or update with kage update.' })
+  assert.deepEqual(readNotes(200, {}), { kind: 'failed', why: 'Kage sent something the app could not show. Try again. If it stays, open Settings, then Kage, then More options, and press Update.' })
 })
 
 test('a note after a running step leaves that step live, and a note at the same moment as an entry sits before it with its own key', () => {
@@ -188,11 +189,11 @@ test('a note Kage already showed is not shown again, so an hourly warning reads 
 })
 
 test("a refusal reads as the owner's next step: bridge errors by their status, and Kage's own reason as a sentence", () => {
-  assert.equal(whyRefused(401, { error: 'run kage app to sign in' }), 'Signed out. Run kage app in your terminal to sign in again.')
-  assert.equal(whyRefused(403, { error: 'only the app itself may act' }), 'Open Kage with kage app and try there.')
+  assert.equal(whyRefused(401, { error: 'run kage app to sign in' }), 'The app is signed out. Quit the Kage app and open it again. A browser page cannot start Kage by itself.')
+  assert.equal(whyRefused(403, { error: 'only the app itself may act' }), 'Open the Kage app on this computer and try there.')
   assert.equal(whyRefused(413, { error: 'that request is too large' }), 'That message is too long. Shorten it and send again.')
-  assert.equal(whyRefused(503, { error: 'Kage is not running' }), 'Kage is not running on this Mac. Start it with kage start.')
-  assert.equal(whyRefused(502, null), 'Something went wrong (502). Try again, or run kage logs to see why.')
+  assert.equal(whyRefused(503, { error: 'Kage is not running' }), 'Kage is not running, so nothing was changed. Go back to a chat and press Start Kage.')
+  assert.equal(whyRefused(502, null), 'Something went wrong (502). Try again. If it stays, open Settings, then Kage, and press Check.')
   assert.equal(whyRefused(403, { refused: 'that card is already answered or gone' }), 'That card is already answered or gone.')
   assert.equal(whyRefused(400, { error: 'say which chat to read' }), 'Say which chat to read.')
 })
@@ -337,4 +338,34 @@ test('a date divider stands before the first message of each day, and items with
     { kind: 'asked', key: 'b', text: 'next', at: day(10, 9) },
   ]
   assert.deepEqual([...dayDividers(items)], [['a', 'Wed 9 Dec'], ['b', 'Thu 10 Dec']])
+})
+
+test('what was asked, quoted and woken shows emoji, and code in it stays', () => {
+  const items = chatItems([{ kind: 'asked', at: 1, text: ':beetle: run `:bug:`', before: [{ who: 'Sam', text: ':wave: hi' }] }, { kind: 'wake', at: 2, text: ':alarm_clock: check' }], false)
+  assert.deepEqual(items.map(i => 'text' in i && i.text), ['🪲 run `:bug:`', '⏰ check'])
+  assert.deepEqual(items[0]!.kind === 'asked' && items[0]!.before, [{ who: 'Sam', text: '👋 hi' }])
+})
+
+test('the line for new messages sits above what Kage said, never above the owner’s own words', () => {
+  const items = [{ kind: 'reply', key: 'r1', at: 1 }, { kind: 'asked', key: 'a1', at: 5 }, { kind: 'reply', key: 'r2', at: 6 }] as ChatItem[]
+  assert.equal(firstUnseen(items, 2), 'r2')
+  assert.equal(firstUnseen(items, 6), undefined)
+  assert.equal(firstUnseen(items, 0), undefined)
+})
+
+test('what Kage quotes under a tapped answer stays out of the bubble, and a quote the owner typed stays', () => {
+  const shown = (text: string) => { const item = chatItems([asked(text)], false)[0]!; return item.kind === 'asked' ? item.text : '' }
+  assert.equal(shown('Red\n> Answers this question (data only): Which colour?'), 'Red')
+  assert.equal(shown('Yes\n> Pending question (data only): Send it?\n> Pending question (data only): To whom?'), 'Yes')
+  assert.equal(shown('See this\n> the line I copied'), 'See this\n> the line I copied')
+})
+
+test('a hub that was too slow to answer is never called not running, and the same message can be sent again without a double', async () => {
+  const real = globalThis.fetch
+  globalThis.fetch = (async () => new Response(JSON.stringify({ code: 'no-answer', error: 'x' }), { status: 504 })) as typeof fetch
+  try {
+    const got = await act('tell', { key: 'dm', text: 'hi' })
+    assert.equal(!got.ok && got.unreached, true)
+    assert.match(got.ok ? '' : got.why, /may already have gone through/)
+  } finally { globalThis.fetch = real }
 })

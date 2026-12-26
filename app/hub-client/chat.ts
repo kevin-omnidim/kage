@@ -1,9 +1,15 @@
+import { there } from './computer.ts';
 import { MAIN_CHAT, type AppAction, type AppCard, type ChatCursor, type ChatEntry, type ChatWhere, type SavedFile, type ThreadLine } from '../../src/core/app-contract.ts';
+import { joinFacts, readFacts, withFacts, type Facts } from './file-facts.ts';
 import { fetchText, getJson, postJson } from './fetch.ts';
+import { ownWords } from './titles.ts';
+import { emojify } from '../text/emoji.ts';
+import { nobodyBehind } from './health.ts';
+import { APP_GONE, NOT_RUNNING, NO_ANSWER, SIGNED_OUT, appWords, unanswered, wentWrong } from './words.ts';
 
 export { fetchText };
 
-export type ChatLog = { session: string; next: number; from: number; entries: ChatEntry[]; walk?: string; prev?: string };
+export type ChatLog = { session: string; next: number; from: number; entries: ChatEntry[]; walk?: string; walked?: string[]; prev?: string; files?: Facts };
 type Trouble = { kind: 'signed-out' } | { kind: 'hub-down' } | { kind: 'closed' } | { kind: 'failed'; why: string };
 export type CardsRead = { kind: 'cards'; cards: AppCard[] } | Trouble;
 export type NotesRead = { kind: 'notes'; notes: Note[] } | Trouble;
@@ -66,7 +72,7 @@ export function thinking(items: readonly ChatItem[], working: boolean, sent?: { 
 
 export const NOTE_KINDS = ['incident', 'setup', 'update', 'result', 'notice'] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
-export type Note = { at: number; text: string; kind: NoteKind };
+export type Note = { at: number; text: string; kind: NoteKind; reason?: string };
 const REPEAT_QUIET_MS = 24 * 60 * 60 * 1000;
 export const PLUMBING: ReadonlySet<string> = new Set(['ToolSearch']);
 
@@ -131,7 +137,7 @@ export function chatItems(all: readonly ChatEntry[], working: boolean, notes: re
     if (e.kind !== 'result') notesUntil(e.at);
     if (e.kind === 'asked') {
       group = undefined;
-      return out.push({ kind: 'asked', key: once(`asked-${e.at}`), at: e.at, text: e.text, ...(e.who && { who: e.who }), ...(e.files && { files: e.files }), ...(e.before && { before: e.before }), ...(e.where && { where: e.where }) });
+      return out.push({ kind: 'asked', key: once(`asked-${e.at}`), at: e.at, text: emojify(ownWords(e.text)), ...(e.who && { who: e.who }), ...(e.files && { files: e.files }), ...(e.before && { before: e.before.map(l => ({ ...l, text: emojify(l.text) })) }), ...(e.where && { where: e.where }) });
     }
     if (e.kind === 'sent') {
       group = undefined;
@@ -139,7 +145,7 @@ export function chatItems(all: readonly ChatEntry[], working: boolean, notes: re
     }
     if (e.kind === 'note' || e.kind === 'reply' || e.kind === 'wake' || e.kind === 'summary') {
       group = undefined;
-      return out.push({ kind: e.kind, key: once(`${e.kind === 'note' ? 'said' : e.kind}-${e.at}`), text: e.text, at: e.at });
+      return out.push({ kind: e.kind, key: once(`${e.kind === 'note' ? 'said' : e.kind}-${e.at}`), text: e.kind === 'wake' ? emojify(e.text) : e.text, at: e.at });
     }
     if (e.kind === 'result') {
       const found = steps.get(e.of);
@@ -163,17 +169,17 @@ export function chatItems(all: readonly ChatEntry[], working: boolean, notes: re
 export function joinPage(log: ChatLog | undefined, page: ChatLog): ChatLog | undefined {
   if (!log) return page;
   if (log.session !== page.session) return undefined;
-  return { session: page.session, next: page.next, from: log.from, entries: [...log.entries, ...page.entries], ...(log.walk && { walk: log.walk }), ...(log.prev && { prev: log.prev }) };
+  return { session: page.session, next: page.next, from: log.from, entries: [...log.entries, ...page.entries], ...(log.walk && { walk: log.walk, walked: log.walked }), ...(log.prev && { prev: log.prev }), ...withFacts(joinFacts(log.files, page.files)) };
 }
 
 export function earlierJoin(log: ChatLog, page: ChatLog): ChatLog | undefined {
   const walk = log.walk ?? log.session;
   if (page.session === walk) {
-    if (page.from >= log.from) return { ...log, from: 0, ...(page.prev && { prev: page.prev }) };
-    return { ...log, from: page.from, entries: [...page.entries, ...log.entries], ...(page.prev && { prev: page.prev }) };
+    if (page.from >= log.from) return { ...log, from: 0, ...(page.prev && { prev: page.prev }), ...withFacts(joinFacts(log.files, page.files)) };
+    return { ...log, from: page.from, entries: [...page.entries, ...log.entries], ...(page.prev && { prev: page.prev }), ...withFacts(joinFacts(log.files, page.files)) };
   }
   if (page.session !== log.prev) return undefined;
-  return { session: log.session, next: log.next, from: page.from, walk: page.session, ...(page.prev && { prev: page.prev }), entries: [...page.entries, ...log.entries] };
+  return { session: log.session, next: log.next, from: page.from, walk: page.session, walked: [...log.walked ?? [], page.session], ...(page.prev && { prev: page.prev }), entries: [...page.entries, ...log.entries], ...withFacts(joinFacts(log.files, page.files)) };
 }
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -198,7 +204,7 @@ function isEntry(e: unknown): e is ChatEntry {
   }
 }
 
-export const UNREADABLE = 'Kage sent something the app could not show. Try again, or update with kage update.';
+export const UNREADABLE = 'Kage sent something the app could not show. Try again. If it stays, open Settings, then Kage, then More options, and press Update.';
 
 export function trouble(status: number, body: unknown): Trouble | undefined {
   if (status === 401) return { kind: 'signed-out' };
@@ -225,7 +231,7 @@ export function readNotes(status: number, body: unknown): NotesRead {
   const bad = trouble(status, body);
   if (bad) return bad;
   if (!isObject(body) || !Array.isArray(body.rows)) return { kind: 'failed', why: UNREADABLE };
-  return { kind: 'notes', notes: body.rows.filter(isNote).map(n => ({ at: n.at, text: n.text, kind: noteKind(n.kind) })) };
+  return { kind: 'notes', notes: body.rows.filter(isNote).map(n => ({ at: n.at, text: n.text, kind: noteKind(n.kind), ...(str(n.reason) && { reason: n.reason }) })) };
 }
 
 export const cardsIn = (cards: readonly AppCard[], chat: { key: string; opens?: string[] }) =>
@@ -235,10 +241,10 @@ export function readChatPage(status: number, body: unknown): ChatRead {
   const bad = trouble(status, body);
   if (bad) return bad;
   if (!isObject(body) || !str(body.session) || !num(body.next) || !num(body.from) || !Array.isArray(body.entries)) return { kind: 'failed', why: UNREADABLE };
-  return { kind: 'page', page: { session: String(body.session), next: Number(body.next), from: Number(body.from), entries: body.entries.filter(isEntry), ...(str(body.prev) && { prev: body.prev }) } };
+  return { kind: 'page', page: { session: String(body.session), next: Number(body.next), from: Number(body.from), entries: body.entries.filter(isEntry), ...(str(body.prev) && { prev: body.prev }), ...withFacts(readFacts(body.files)) } };
 }
 
-const CLOSED = 'The app stopped. Run kage app in your terminal to open it again.';
+const CLOSED = APP_GONE;
 
 async function read<T>(path: string, parse: (status: number, body: unknown) => T, closed: T): Promise<T> {
   const got = await getJson(path);
@@ -256,22 +262,22 @@ export function fetchChatPage(key: string, at?: ChatCursor): Promise<ChatRead> {
 export const fetchCards = (): Promise<CardsRead> => read('/api/cards', readCards, { kind: 'closed' });
 export const fetchNotes = (): Promise<NotesRead> => read('/api/notes', readNotes, { kind: 'closed' });
 
-export type ActResult = { ok: true; text?: string; key?: string; held?: true } | { ok: false; why: string };
+export type ActResult = { ok: true; text?: string; key?: string; held?: true } | { ok: false; why: string; unreached?: true };
 
 const BY_STATUS: Record<number, string> = {
-  401: 'Signed out. Run kage app in your terminal to sign in again.',
-  403: 'Open Kage with kage app and try there.',
+  401: SIGNED_OUT,
+  403: `Open the Kage app on ${there('this computer')} and try there.`,
   413: 'That message is too long. Shorten it and send again.',
-  503: 'Kage is not running on this Mac. Start it with kage start.',
+  503: NOT_RUNNING,
 };
 
 const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
 
 export function whyRefused(status: number, body: unknown): string {
-  if (isObject(body) && str(body.refused)) return sentence(String(body.refused));
+  if (isObject(body) && str(body.refused)) return sentence(appWords(String(body.refused)));
   if (BY_STATUS[status]) return BY_STATUS[status];
   if (isObject(body) && str(body.error) && status < 500) return sentence(String(body.error));
-  return `Something went wrong (${status}). Try again, or run kage logs to see why.`;
+  return wentWrong(status);
 }
 
 export function readAct(status: number, body: unknown): ActResult {
@@ -279,13 +285,14 @@ export function readAct(status: number, body: unknown): ActResult {
   return { ok: false, why: whyRefused(status, body) };
 }
 
-export async function act(action: AppAction, fields: Record<string, string | boolean | string[]>): Promise<ActResult> {
-  const got = await postJson(`/api/act/${action}`, fields);
-  return got.status === 'closed' ? { ok: false, why: CLOSED } : readAct(got.status, got.body);
+export async function act(action: AppAction, fields: Record<string, string | boolean | string[]>, signal?: AbortSignal): Promise<ActResult> {
+  const got = await postJson(`/api/act/${action}`, fields, signal);
+  if (got.status !== 'closed' && unanswered(got.status, got.body)) return { ok: false, why: NO_ANSWER, unreached: true };
+  return got.status === 'closed' || nobodyBehind(got.status) ? { ok: false, why: CLOSED, unreached: true } : readAct(got.status, got.body);
 }
 
 const dayOf = (at: number) => new Date(at).toDateString();
-const dayLabel = (at: number) => new Date(at).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+export const dayLabel = (at: number) => new Date(at).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 
 export function dayDividers(items: readonly ChatItem[]): Map<string, string> {
   const out = new Map<string, string>();

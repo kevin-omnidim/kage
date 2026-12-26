@@ -1,6 +1,6 @@
 import { startsLine, type Starts } from './boots.ts'
 import { CRON_RECURRING_TTL, REPLY, cadence, lastDay, cronJobsFromTranscript, nextRun, promptPreview, type Schedule } from './cron.ts'
-import { HEARD_BY_SIRI, TYPED_BY_OWNER } from './task.ts'
+import { HEARD_BY_SIRI, PASSED_ON, TYPED_BY_OWNER } from './task.ts'
 import { jobLane } from './conversations.ts'
 import type { ThreadMetaTable } from './thread-meta.ts'
 import { triggerLine, type JobState } from './tripwire.ts'
@@ -39,7 +39,7 @@ export type State = 'asking' | 'working' | 'starting' | 'watching' | 'queued' | 
 export type Row = { key: string; place: string; connector: string; state: State; label: string; ageMs: number; next?: number; topic?: string }
 export const FOLDED = '+ended'
 
-const ASKER = new RegExp(String.raw`^(Task from [^:\n]{1,60}|${TYPED_BY_OWNER}|Teammate task \([^)\n]{0,120}\)|Scheduled check[^:\n]{0,60}|[A-Z][^:\n]{0,40} task[^:\n]{0,60}):\s*`)
+const ASKER = new RegExp(String.raw`^(Task from [^:\n]{1,60}|${TYPED_BY_OWNER}|${PASSED_ON.slice(0, -2)}|Teammate task \([^)\n]{0,120}\)|Scheduled check[^:\n]{0,60}|[A-Z][^:\n]{0,40} task[^:\n]{0,60}):\s*`)
 const PREAMBLE = /^(Scheduled run of job|Tripwire of job|This job started a new session|This thread grew long|Job \w+ woke)\b|^(Before|After|Context):|^<\//
 const wordsOf = (text: string) => text.replace(ASKER, '').replace(HEARD_BY_SIRI, '').replace(/<@[A-Z0-9]+>/g, '').split(/\s+/).filter(Boolean).slice(0, 6)
 export function topicOf(firstAsk: string): string | undefined {
@@ -64,13 +64,13 @@ function hubStates(live: Live | undefined) {
   return hub
 }
 
-export function threadRows(saved: { key: string; place: string; connector: string | null; lastSeen: number | null; topic?: string | null }[], live: Live, topicOf: (key: string) => string | undefined = () => undefined, meta: ThreadMetaTable = {}, previewOf: (key: string) => string | undefined = () => undefined, failedOf: (key: string) => boolean | undefined = () => undefined) {
+export function threadRows(saved: { key: string; place: string; connector: string | null; lastSeen: number | null; topic?: string | null }[], live: Live, topicOf: (key: string) => string | undefined = () => undefined, meta: ThreadMetaTable = {}, previewOf: (key: string) => { preview: string; replyAt: number } | undefined = () => undefined, failedOf: (key: string) => boolean | undefined = () => undefined) {
   const hub = hubStates(live)
   return saved.map(({ key, place, connector, lastSeen, topic: stored }) => {
     const topic = stored ?? topicOf(key)
     const ageMs = hub.get(key)?.quietMs
     const preview = previewOf(key)
-    return { key, place, connector: connector ?? 'slack', state: hub.get(key)?.state ?? 'closed', lastSeen, ...ageMs !== undefined && { ageMs }, ...topic && { topic }, ...preview && { preview }, ...(failedOf(key) && { failed: true as const }), ...meta[key] }
+    return { key, place, connector: connector ?? 'slack', state: hub.get(key)?.state ?? 'closed', lastSeen, ...ageMs !== undefined && { ageMs }, ...topic && { topic }, ...preview, ...(failedOf(key) && { failed: true as const }), ...meta[key] }
   })
 }
 
@@ -164,6 +164,13 @@ export function nextRuns(all: Schedule[], now: number): Map<string, number> {
     if (at.getTime() < (out.get(s.key) ?? Infinity)) out.set(s.key, at.getTime())
   }
   return out
+}
+
+export const OWN_TURN_STOPPED = 'Stopping your request now. The rest of this thread stays as it is. Send it again when you are ready.'
+export const STOP_REFUSED = 'Only the owner, or the teammate whose task started this thread, can stop it. You can end your own running request with `stop now`, while nobody else waits on the same run.'
+export function stopReply(may: 'thread' | 'turn' | undefined, now: boolean, stopThread: () => string, endTurn: () => boolean) {
+  if (may === 'thread') return stopThread()
+  return may === 'turn' && now && endTurn() ? OWN_TURN_STOPPED : STOP_REFUSED
 }
 
 export function stopLine(r: { ok: true; ending?: true; asking?: true; cut?: 'busy' | 'asking'; dropped: number } | { refused: 'closed' }, jobs: string[], lanes = 0) {

@@ -16,7 +16,7 @@ function world() {
   copyFileSync(join(REPO, 'setup.sh'), join(dir, 'setup.sh'))
   for (const f of ['manifest.ts', 'config.ts', 'home.ts', 'update.ts', 'voice.ts', 'output.ts', 'setup-flow.ts']) copyFileSync(join(REPO, 'src', 'cli', f), join(dir, 'src', 'cli', f))
   mkdirSync(join(dir, 'src', 'runtime'), { recursive: true })
-  for (const f of ['config-files.ts', 'tailscale.ts', 'hub-client.ts', 'owner-key.ts', 'self-update.ts', 'claude-login.ts', 'terminal-secret.ts']) copyFileSync(join(REPO, 'src', 'runtime', f), join(dir, 'src', 'runtime', f))
+  for (const f of ['config-files.ts', 'tailscale.ts', 'hub-client.ts', 'owner-key.ts', 'self-update.ts', 'claude-login.ts', 'claude-bin.ts', 'slack-scopes.ts', 'terminal-secret.ts']) copyFileSync(join(REPO, 'src', 'runtime', f), join(dir, 'src', 'runtime', f))
   symlinkSync(join(REPO, 'node_modules'), join(dir, 'node_modules'))
   for (const f of readdirSync(join(REPO, 'src', 'core')).filter(f => f.endsWith('.ts'))) cpSync(join(REPO, 'src', 'core', f), join(dir, 'src', 'core', f))
   const env = join(conf, 'env')
@@ -24,7 +24,7 @@ function world() {
 case "$1" in
   installed) [[ -f "${root}/service-on" ]] ;;
   on|start) touch "${root}/service-on"; sleep 30 >/dev/null 2>&1 & pid=$!
-    [[ -n "\${FAKE_NO_CONNECT:-}" ]] || echo "connected 2026-11-14T00:00:00Z pid $pid as @kagetest" > "${conf}/status" ;;
+    [[ -n "\${FAKE_NO_CONNECT:-}" ]] || echo "\${FAKE_STATE:-connected} 2026-11-14T00:00:00Z pid $pid as @kagetest" > "${conf}/status" ;;
   running) [[ -f "${root}/service-on" ]] ;;
   kind) echo none ;;
 esac
@@ -65,6 +65,30 @@ describe('kage setup ends with Kage running and connected, not with a list of st
     assert.equal(r.code, 0, r.out)
     assert.deepEqual(JSON.parse(readFileSync(join(w.conf, 'secrets.json'), 'utf8')).slack, { user: 'xoxp-TEST', bot: 'xoxb-TEST', signing: sig })
     assert.match(r.out, /Connected to Slack\. Tag @kagetest/)
+  })
+  test('s skips Slack: it saves the name, starts Kage and sends the person to the app', async () => {
+    const w = world()
+    const r = await w.run(['setup'], 'kagetest\ns\n', { FAKE_STATE: 'local' })
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.out, /I am running\. Open the app to talk to me: kage app/)
+    assert.equal(JSON.parse(readFileSync(join(w.conf, 'config.json'), 'utf8')).name, 'kagetest')
+    assert.ok(!existsSync(join(w.conf, 'secrets.json')))
+  })
+  test('with Slack already connected, setup stops before the Slack step, so s cannot be pressed', async () => {
+    const w = world()
+    writeFileSync(join(w.conf, 'status'), `connected x pid ${process.pid} as @kage\n`)
+    const r = await w.run(['setup'], 'kagetest\ns\n')
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.out, /Kage is set up and connected to Slack/)
+    assert.doesNotMatch(r.out, /skips Slack/)
+  })
+  test('s with Slack tokens already saved keeps them and says Kage is connected, not that it failed to start', async () => {
+    const w = world()
+    writeFileSync(join(w.conf, 'config.json'), JSON.stringify({ version: 1 }))
+    writeFileSync(join(w.conf, 'secrets.json'), JSON.stringify({ slack: { app: 'xapp-TEST', user: 'xoxp-TEST', bot: 'xoxb-TEST' } }))
+    const r = await w.run(['setup'], 'kagetest\ns\n')
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.out, /I am running, with the Slack you saved before\./)
   })
   test('if Slack does not connect in time, it exits non-zero and points at kage doctor', async () => {
     const w = world()
@@ -137,7 +161,7 @@ describe('kage save writes the tokens to secrets.json, private, and keeps the ot
   })
 })
 
-async function updateWorld(lockChanges: boolean, hubUp = true) {
+async function updateWorld(lockChanges: boolean, hubUp = true, cutOff = false) {
   const w = world()
   const ops = join(w.root, 'ops')
   writeFileSync(join(w.dir, 'src', 'cli', 'quiet.ts'), `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(ops)}, 'drain\\n')\n`)
@@ -161,10 +185,14 @@ esac
   writeFileSync(join(other, lockChanges ? 'package-lock.json' : 'README.md'), '{"version":"2"}\n')
   await git(other, 'add', '-A'); await git(other, 'commit', '-qm', 'two'); await git(other, 'push', '-q', 'origin', 'main')
   if (hubUp) touch(join(w.root, 'hub-up'))
+  if (cutOff) {
+    rmSync(join(w.dir, 'node_modules')); mkdirSync(join(w.dir, 'node_modules'))
+    exe(join(w.root, 'bin', 'npm'), `#!/bin/sh\necho "npm $1" >> "${ops}"\nrmdir node_modules && ln -s "${join(REPO, 'node_modules')}" node_modules\n`)
+  }
   const r = await w.run(['update'], '')
   return { r, ops: existsSync(ops) ? readFileSync(ops, 'utf8').trim().split('\n').filter(Boolean) : [] }
 }
-const git = (cwd: string, ...a: string[]) => new Promise<void>((res, rej) => execFile('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...a], { cwd }, e => e ? rej(e) : res()))
+const git = (cwd: string, ...a: string[]) => new Promise<void>((res, rej) => execFile('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...a], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } }, e => e ? rej(e) : res()))
 const touch = (f: string) => writeFileSync(f, '')
 
 describe('kage update moves the code and leaves the restart to the hub', () => {
@@ -178,6 +206,13 @@ describe('kage update moves the code and leaves the restart to the hub', () => {
     const { r, ops } = await updateWorld(false)
     assert.equal(r.code, 0, r.out)
     assert.deepEqual(ops, [], r.out)
+  })
+  test('after an install that was cut off, one update puts the packages back, with the hub up or down', async () => {
+    for (const hubUp of [true, false]) {
+      const { r, ops } = await updateWorld(false, hubUp, true)
+      assert.equal(r.code, 0, r.out)
+      assert.equal(ops.filter(o => o === 'npm ci').length, 1, r.out)
+    }
   })
   test('with the hub down, it installs the new packages itself', async () => {
     const { r, ops } = await updateWorld(true, false)
@@ -269,4 +304,48 @@ describe('kage update inside a Kage session goes through the hub and prints the 
     assert.equal(bad.code, 1)
     assert.match(bad.out, /This checkout has local changes/)
   })
+})
+
+test('setup run again keeps the saved name when the person presses Enter', async () => {
+  const w = world()
+  writeFileSync(join(w.conf, 'config.json'), JSON.stringify({ version: 1, name: 'jarvis' }))
+  const r = await w.run(['setup'], '\n\nxapp-TEST xoxp-TEST xoxb-TEST\n')
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /\[jarvis\]/)
+  assert.equal(JSON.parse(readFileSync(join(w.conf, 'config.json'), 'utf8')).name, 'jarvis')
+})
+
+test('with no network, saving the Slack tokens says so and does not blame a token', async () => {
+  const w = world()
+  exe(join(w.root, 'bin', 'curl'), '#!/bin/sh\ncat >/dev/null\nexit 6\n')
+  const r = await w.run(['slack', 'save', 'kagetest'], 'xapp-TEST xoxp-TEST xoxb-TEST\n')
+  assert.notEqual(r.code, 0)
+  assert.match(r.out, /Could not reach Slack/)
+  assert.doesNotMatch(r.out, /rejected|SyntaxError/)
+})
+
+test('a config file with a mistake is named by config get and by doctor, not read as empty', async () => {
+  const w = world()
+  writeFileSync(join(w.conf, 'config.json'), '{ "version": 1, "harness": { "maxSessions": 6, } }')
+  const r = await w.run(['config', 'get', 'harness.maxSessions'], '')
+  assert.notEqual(r.code, 0)
+  assert.match(r.out, /config\.json.*not valid JSON/)
+})
+
+test('after an install that was cut off, a command says what to run, and kage update and kage start put the packages back', async () => {
+  const w = world()
+  rmSync(join(w.dir, 'node_modules'))
+  mkdirSync(join(w.dir, 'node_modules'))
+  exe(join(w.root, 'bin', 'npm'), `#!/bin/sh\nrmdir node_modules && ln -s "${join(REPO, 'node_modules')}" node_modules\n`)
+  writeFileSync(join(w.conf, 'config.json'), '{ "version": 1 }')
+  const broken = await w.run(['config', 'list'], '')
+  assert.notEqual(broken.code, 0)
+  assert.match(broken.out, /kage update/)
+  assert.doesNotMatch(broken.out, /ERR_MODULE|Cannot find package/)
+  writeFileSync(join(w.conf, 'hub.log'), 'a line from the hub\n')
+  assert.match((await w.run(['logs', '5'], '')).out, /a line from the hub/)
+  assert.equal((await w.run(['help'], '')).code, 0)
+  const started = await w.run(['start'], '')
+  assert.equal(started.code, 0, started.out)
+  assert.ok(existsSync(join(w.dir, 'node_modules', 'zod')))
 })

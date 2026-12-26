@@ -12,7 +12,7 @@ CACHE="$HERE/cache"
 NODE_TAR="node-$NODE_VERSION-darwin-arm64.tar.gz"
 
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || { echo "Build the Mac app on an Apple silicon Mac." >&2; exit 1; }
-for tool in cargo npm; do
+for tool in cargo npm python3; do
   command -v "$tool" >/dev/null || { echo "$tool is missing. Install it, then run desktop/build.sh again." >&2; exit 1; }
 done
 
@@ -21,6 +21,7 @@ mkdir -p "$STAGE/kage" "$STAGE/node/bin" "$STAGE/ui" "$CACHE"
 cp "$HERE/ui/index.html" "$ROOT/docs/brand/icon-dark.png" "$ROOT/docs/brand/icon-light.png" "$STAGE/ui/"
 
 echo "Building the app page"
+[ ! -L "$ROOT/app/node_modules" ] || rm "$ROOT/app/node_modules"
 npm --prefix "$ROOT/app" ci --no-audit --no-fund --loglevel=error
 npm --prefix "$ROOT/app" run build --silent
 
@@ -40,4 +41,4 @@ echo "Making the icons"
 
 echo "Building Kage.app"
 (cd "$HERE" && npx --yes "$TAURI_CLI" build)
-echo "Done: $HERE/target/release/bundle/macos/Kage.app and the dmg in $HERE/target/release/bundle/dmg"
+bash "$HERE/dmg/package.sh"

@@ -1,6 +1,6 @@
 import { readFileSync, unlinkSync } from 'node:fs'
 import { DEFAULT_MODEL } from '../../core/config.ts'
-import { chainErrors, COST_FLAG, DB_READ, NAME, parseKagelet, resultLine, revokeStanding, rowLine, kageletFile, kageletRows, type Kagelet, type Standing } from '../../core/kagelets/kagelet.ts'
+import { chainErrors, COST_FLAG, DB_READ, NAME, parseKagelet, resultLine, revokeTool, rowLine, kageletFile, kageletRows, type Kagelet, type Standing } from '../../core/kagelets/kagelet.ts'
 import { chainLine, chainViews } from '../../core/events.ts'
 import { ALL, kageletTier } from '../../core/access.ts'
 import { objectiveOf } from '../../core/objective.ts'
@@ -10,7 +10,7 @@ import { archiveKagelet, folderFree, hasKagelet, jobPath, pauseKagelet, readKage
 
 const READ_COMMANDS = 'db-read-commands'
 const OLD_READ_COMMAND = 'db-read-command'
-const STANDING = 'standing-approvals'
+export const STANDING = 'standing-approvals'
 const commands = (store: Pick<Store, 'load'>) => (store.load(READ_COMMANDS) ?? {}) as Record<string, string>
 export const readCommand = (envCommand: string | undefined, store: Pick<Store, 'load'>, kagelet: string) =>
   commands(store)[kagelet] || envCommand || (store.load(OLD_READ_COMMAND) as string | undefined)
@@ -20,7 +20,7 @@ const OWNERS_HOME = 'owners'
 const HOME_STANDIN = 'https://kage.slack.com/archives/C0HOME00/p1000000000000000'
 export type AskOwner = (card: { kagelet: string; tools: string; job: string; measure?: string; people?: string; owners?: string }) => Promise<boolean>
 
-export type Manage = { action: 'save' | 'pause' | 'resume' | 'run' | 'remove' | 'revoke'; name: string; thread?: string; schedule?: string; after?: string; tools?: string[]; job?: string; why?: string; model?: string; model_why?: string; read_command?: string; objective?: string; measure?: string; target?: string; people?: string[]; owners?: string[] }
+export type Manage = { action: 'save' | 'pause' | 'resume' | 'run' | 'remove' | 'revoke'; name: string; thread?: string; schedule?: string; after?: string; takes?: string; tools?: string[]; job?: string; why?: string; model?: string; model_why?: string; read_command?: string; objective?: string; measure?: string; target?: string; people?: string[]; owners?: string[] }
 type Options = { dir: string; max: number; ledgers: { text(name: 'runs' | 'costs' | 'reports'): string } & Pick<Ledgers, 'add' | 'events'>; sync: (now: number) => void; runNow: (id: string, now: number) => string | undefined; store: Pick<Store, 'load' | 'save'>; envCommand?: string; log: (line: string) => void
   measures?: { approved: (name: string) => string | undefined; approve: (name: string, command: string) => string | undefined; forget: (name: string) => void }
   openHome?: (owners: string[], name: string) => Promise<string>
@@ -50,7 +50,7 @@ function list(o: Options, now: number): string {
   const midnight = new Date(now).setHours(0, 0, 0, 0)
   const flags = new Map(o.ledgers.text('reports').split('\n').map(l => l.split('\t')).filter(([at = '', n = '']) => n.startsWith(COST_FLAG) && Date.parse(at) >= midnight).map(([, n, line]) => [n!.slice(COST_FLAG.length), line!]))
   const chains = chainViews(o.ledgers.events(new Date(now).toISOString().slice(0, 10))).map(c => `  ${chainLine(c)}`)
-  return [...all.map(r => `${rowLine(r, now)}\n  model ${r.model}${r.modelWhy ? `: ${r.modelWhy}` : ''}\n  made by ${r.by === 'kage' ? 'Kage' : 'the owner'}${r.why ? `: ${r.why}` : ''}\n  last report: ${resultLine(r, now)}${flags.has(r.name) ? `\n  cost flag today: ${flags.get(r.name)}` : ''}`),
+  return [...all.map(r => `${rowLine(r, now)}\n  model ${r.model}${r.modelWhy ? `: ${r.modelWhy}` : ''}\n  made by ${r.by === 'kage' ? 'Kage' : 'the owner'}${r.why ? `: ${r.why}` : ''}${r.takes ? `\n  takes: ${r.takes}` : ''}\n  last report: ${resultLine(r, now)}${flags.has(r.name) ? `\n  cost flag today: ${flags.get(r.name)}` : ''}`),
     ...chains.length ? [`Chains today:\n${chains.join('\n')}`] : []].join('\n')
 }
 
@@ -85,23 +85,28 @@ function act(o: Options, action: Act, name: string, now: number): Acted {
   if (!r) return { refused: `${name} is archived. Restore it first.` }
   if (r.state !== 'runs') return { refused: `${name} does not run now: it is ${r.state === 'paused' ? 'paused. Resume it first' : `broken (${r.error})`}.` }
   if (!r.cron && r.after) return { refused: `${name} runs only after ${r.after}: run ${r.after} now, and ${name} runs when it ends.` }
+  if (!r.cron) return { refused: `${name} runs only when work is handed to it: hand it the work with tell_kagelet.` }
   o.sync(now)
   return { text: o.runNow(`kagelet-${name}`, now) ?? `${name} is running now. Its report shows in the list when it ends.` }
 }
 
 function revoke(o: Options, tool: string, now: number): string {
   const yes = standings(o.store)
-  const out = revokeStanding(readKagelets(o.dir), tool)
-  if (!out.length && yes[tool] === undefined) return `There is no standing approval for ${tool}.`
+  const out = kageletTier(tool) === 'write' || tool === DB_READ ? revokeTool(readKagelets(o.dir), tool) : []
+  if (!out.length && yes[tool] === undefined) return `No kagelet holds ${tool}, and there is no standing approval for it.`
   for (const f of out) {
     writeJob(o.dir, f.name, f.text)
-    row(o, f.name, 'revoked', 'the owner revoked its standing approval', [tool])
-    o.log(`kagelet ${f.name}: ${tool} revoked with the standing approval`)
+    row(o, f.name, 'revoked', 'the owner revoked it', [tool])
+    o.log(`kagelet ${f.name}: ${tool} revoked`)
+  }
+  if (tool === DB_READ) {
+    const left = Object.fromEntries(Object.entries(commands(o.store)).filter(([name]) => !out.some(f => f.name === name)))
+    o.store.save(READ_COMMANDS, Object.keys(left).length ? left : undefined)
   }
   const { [tool]: _, ...rest } = yes
   o.store.save(STANDING, Object.keys(rest).length ? rest : undefined)
   o.sync(now)
-  return `revoked the standing approval for ${tool}. ${out.length ? `It no longer grants it to ${out.map(f => f.name).join(', ')}.` : 'No kagelet held it by that approval.'} The next kagelet that asks for it asks the owner on a card.`
+  return `revoked ${tool}. ${out.length ? `It no longer grants it to ${out.map(f => f.name).join(', ')}.` : 'No kagelet held it.'}${tool === DB_READ ? '' : ' The next kagelet that asks for it asks the owner on a card.'}`
 }
 
 async function save(o: Options, a: Manage, now: number, ask?: AskOwner): Promise<string> {
@@ -141,8 +146,10 @@ async function save(o: Options, a: Manage, now: number, ask?: AskOwner): Promise
   if (covered.length) row(o, a.name, 'standing', `the owner's standing approval covers it`, covered)
   if (fresh.length) o.log(`kagelet ${a.name}: ${fresh.join(', ')} granted`)
   o.sync(now)
-  return `saved ${a.name}: ${a.schedule || `after ${a.after}`}, tools ${tools.join(', ') || 'none'}. It posts in its thread.`
+  return `saved ${a.name}: ${startsOn(a, had)}, tools ${tools.join(', ') || 'none'}. It posts in its thread.`
 }
+
+const startsOn = (a: Manage, had: Had) => a.schedule || (a.after ? `after ${a.after}` : `takes ${a.takes ?? had?.takes}`)
 
 function checkSave(o: Options, a: Manage, tools: string[], had: Had, old: boolean, refuse: Refuse) {
   if (!folderFree(o.dir, a.name)) return refuse(`${o.dir}/${a.name} is not a plain folder, so no kagelet is written there`)
@@ -172,7 +179,7 @@ type Shape = { by: Kagelet['by']; model: string; modelWhy: string; goal: Kagelet
 
 function fileText(a: Manage, { by, model, modelWhy, goal, had }: Shape, approved: boolean, standing: string[] = []) {
   const tools = a.tools ?? []
-  return kageletFile({ thread: a.thread ?? '', schedule: a.schedule ?? '', ...(a.after && { after: a.after }), tools, job: a.job ?? '', by, why: a.why ?? '', model, modelWhy, paused: !!had?.paused, ...(had?.resumed !== undefined && { resumed: had.resumed }), ...(had?.archived !== undefined && { archived: had.archived }), approved, standing, ...(goal && { objective: goal }), ...(had?.allow && { allow: had.allow }), ...((a.people ?? had?.people) && { people: a.people ?? had!.people }), ...((a.owners ?? had?.owners) && { owners: a.owners ?? had!.owners }) })
+  return kageletFile({ thread: a.thread ?? '', schedule: a.schedule ?? '', ...(a.after && { after: a.after }), takes: a.takes ?? had?.takes, tools, job: a.job ?? '', by, why: a.why ?? '', model, modelWhy, paused: !!had?.paused, ...(had?.resumed !== undefined && { resumed: had.resumed }), ...(had?.archived !== undefined && { archived: had.archived }), approved, standing, ...(goal && { objective: goal }), ...(had?.allow && { allow: had.allow }), ...((a.people ?? had?.people) && { people: a.people ?? had!.people }), ...((a.owners ?? had?.owners) && { owners: a.owners ?? had!.owners }) })
 }
 
 function readCommandOf(o: Options, a: Manage, tools: string[], refuse: Refuse): { command?: string } | string {

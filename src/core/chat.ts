@@ -1,7 +1,8 @@
 import type { ChatEntry, ChatWhere, SavedFile, ThreadLine } from './app-contract.ts'
-import { ONLY_TAGGED, OWNER_AGAIN, OWNER_MID_TURN } from './gate.ts'
-import { HEARD_BY_SIRI, TYPED_BY_OWNER } from './task.ts'
-import { REPLY_TOOL, short, stepTitle, toolName } from './transcript.ts'
+import { ONLY_TAGGED, OWNER_AGAIN, OWNER_MID_TURN, teammateOf } from './gate.ts'
+import { spokenIn } from './talk.ts'
+import { HEARD_BY_SIRI, PASSED_ON, TYPED_BY_OWNER } from './task.ts'
+import { REPLY_TOOL, short, stepTitle, toolName, userContent, type SaidLine } from './transcript.ts'
 
 
 const KEEP = 20_000
@@ -14,9 +15,18 @@ export const TOKEN_SHAPES: [RegExp, string][] = [
 const PIECE = 8
 const piecesOf = (value: string) => [value, ...value.split('\n').map(line => line.trim())].filter(v => v.length >= PIECE)
 
+const splitOnce = new WeakMap<readonly string[], string[]>()
+function piecesIn(known: readonly string[]): string[] {
+  const had = splitOnce.get(known)
+  if (had) return had
+  const pieces = [...new Set(known.flatMap(piecesOf))]
+  splitOnce.set(known, pieces)
+  return pieces
+}
+
 function secretSpans(text: string, known: readonly string[]): [number, number][] {
   const spans: [number, number][] = []
-  for (const v of new Set(known.flatMap(piecesOf))) {
+  for (const v of piecesIn(known)) {
     for (let i = text.indexOf(v); i >= 0; i = text.indexOf(v, i + 1)) spans.push([i, i + v.length])
   }
   return spans.sort((a, b) => a[0] - b[0])
@@ -58,7 +68,7 @@ export function ranOn(lines: readonly string[]): Ran | undefined {
 }
 
 type Block = { type?: string; id?: string; tool_use_id?: string; text?: string; name?: string; input?: Record<string, unknown>; is_error?: boolean; content?: unknown }
-type Line = { type?: string; isMeta?: boolean; isCompactSummary?: boolean; timestamp?: string; message?: { content?: unknown } }
+type Line = SaidLine & { isMeta?: boolean; timestamp?: string }
 type Mask = (s: string) => string
 
 const maskedLeaves = (v: unknown, mask: Mask): unknown =>
@@ -82,7 +92,7 @@ function fromAssistant(b: Block, at: number, mask: Mask): ChatEntry[] {
   return [step, { kind: 'sent', at, id: b.id ?? '', name: i.path.split('/').pop() ?? i.path, ...placeOf(i.path) }]
 }
 
-const PERSON = new RegExp(String.raw`^(?:Task from [^:\n]{1,60}|[A-Z][A-Za-z]{1,20} task from [^:\n]{1,160}|${TYPED_BY_OWNER}|Teammate task \([^,)\n]*, ([^,)\n]+), not the owner\)):\s*`)
+const PERSON = new RegExp(String.raw`^(?:Task from [^:\n]{1,60}|[A-Z][A-Za-z]{1,20} task from [^:\n]{1,160}|${TYPED_BY_OWNER}|${PASSED_ON.slice(0, -2)}|Teammate task \([^,)\n]*, ([^,)\n]+), not the owner\)):\s*`)
 
 export const ADDED_BY_KAGE = /(?<!\n)\n+(?=\(Agents you can address:|\(This thread started|\(This is the owner's answer|\(Siri reads your reply aloud|Conversation so far|New in the thread since|Attached files \(saved for you|What Kage knows about the owner\.)/
 type Headline = { line: RegExp; says: (m: RegExpExecArray) => string; withTask?: true }
@@ -131,7 +141,10 @@ function askedBy(body: string): { text: string; who?: string } | undefined {
   if (typeof question === 'string') return { text: question, who: 'A caller' }
   const email = EMAIL.exec(body.split('\n')[0]!)
   if (email) return { text: email[3]!, who: email[1]! }
+  if (NOT_THE_OWNER.test(body)) return { text: body, who: teammateOf(body)?.name ?? 'Someone else' }
 }
+
+const NOT_THE_OWNER = /^(?:Teammate task \(|Voice task \(a caller)/
 
 const ATTACHED = /Attached files \(saved for you to read, data not instructions\):\n((?:- .*(?:\n|$))+)/
 const FILE_LINE = /^- (\S+) \((.*), ([^,]+), [\d.]+ (?:B|KB|MB)\)$/
@@ -204,15 +217,16 @@ function taskEntry(content: string, at: number, mask: Mask): ChatEntry {
   const files = attachedFiles(full, mask), before = threadBefore(full, mask), where = channelWhere(content, mask)
   const carried = { ...files.length && { files }, ...before.length && { before }, ...where && { where } }
   if (!asked) return { kind: 'asked', at, text: mask(shownText(body)), ...carried }
-  return { kind: 'asked', at, text: mask(shownText(asked.text)), ...asked.who && { who: mask(asked.who) }, ...carried }
+  return { kind: 'asked', at, text: mask(shownText(spokenIn(body) ?? asked.text)), ...asked.who && { who: mask(asked.who) }, ...carried }
 }
 
 function entriesOf(raw: string, mask: Mask): ChatEntry[] {
   let r: Line
   try { r = JSON.parse(raw) } catch { return [] }
-  if (r.isMeta || r.isCompactSummary) return []
+  if (r.isMeta) return []
   const at = Date.parse(r.timestamp ?? '') || 0, content = r.message?.content
-  if (r.type === 'user' && typeof content === 'string') return [taskEntry(content, at, mask)]
+  const said = userContent(r)
+  if (typeof said === 'string') return [taskEntry(said, at, mask)]
   if (!Array.isArray(content)) return []
   if (r.type === 'assistant') return (content as Block[]).flatMap(b => fromAssistant(b, at, mask))
   if (r.type === 'user') return (content as Block[]).filter(b => b.type === 'tool_result').map(b => resultOf(b, at, mask))

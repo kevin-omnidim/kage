@@ -1,4 +1,6 @@
 import type { AppQuestion } from '../../src/core/app-contract.ts';
+import { unreached } from './fetch.ts';
+import { appWords } from './words.ts';
 
 export type Connector = { name: string; on: boolean };
 type Via = 'sdk' | 'panes';
@@ -12,6 +14,7 @@ export type Health =
   | { kind: 'signed-out' }
   | { kind: 'hub-down' }
   | { kind: 'closed' }
+  | { kind: 'stopped' }
   | { kind: 'failed'; status: number };
 
 const isConnector = (row: unknown): row is Connector =>
@@ -28,26 +31,32 @@ function readRunner(raw: unknown): Runner {
   if (r.state === 'unchecked') return { state: 'unchecked', via };
   if (r.state === 'ready' && num(r.at)) return { state: 'ready', via, at: r.at };
   if (r.state === 'failing' && num(r.since) && num(r.at) && text(r.cause) && text(r.fix))
-    return { state: 'failing', via, since: r.since, at: r.at, cause: r.cause, fix: r.fix, ...(text(r.detail) && { detail: r.detail }) };
+    return { state: 'failing', via, since: r.since, at: r.at, cause: r.cause, fix: appWords(r.fix), ...(text(r.detail) && { detail: r.detail }) };
   return { state: 'unknown' };
 }
+
+export const isShut = (health: Health | undefined) => health?.kind === 'hub-down' || (health?.kind === 'failed' && health.status === 403);
+
+export const nobodyBehind = (status: number) => status === 502 || status === 504;
 
 export function readHealth(status: number, body: unknown): Health {
   if (status === 401) return { kind: 'signed-out' };
   if (status === 503) return { kind: 'hub-down' };
+  if (nobodyBehind(status)) return { kind: 'stopped' };
   const answer = typeof body === 'object' && body !== null ? (body as { rows?: unknown; runner?: unknown }) : undefined;
   if (status !== 200 || !Array.isArray(answer?.rows)) return { kind: 'failed', status };
   return { kind: 'ready', connectors: answer.rows.filter(isConnector).map(({ name, on }) => ({ name, on })), runner: readRunner(answer.runner) };
 }
 
 const HEALTH: AppQuestion = 'health';
+const ANSWER_MS = 10_000;
 
 export async function fetchHealth(): Promise<Health> {
   try {
-    const res = await fetch(`/api/${HEALTH}`, { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch(`/api/${HEALTH}`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(ANSWER_MS) });
     return readHealth(res.status, res.ok ? await res.json() : null);
   } catch (e) {
-    if (!(e instanceof TypeError)) throw e;
+    if (!unreached(e)) throw e;
     return { kind: 'closed' };
   }
 }

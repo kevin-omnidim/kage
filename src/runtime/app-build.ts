@@ -1,6 +1,9 @@
-import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, type Hash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
+import { unlinkLinkedPackages } from './hub-log.ts'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { uptime } from 'node:os'
 
 type RunNpm = (args: string[]) => boolean
 type AppBuild = { ready: true } | { failed: string }
@@ -8,6 +11,16 @@ type AppBuild = { ready: true } | { failed: string }
 const NOT_SOURCE = new Set(['node_modules', 'dist'])
 const BUILT_FROM = '.built-from'
 const BUNDLED_FROM_OUTSIDE = join('..', 'src', 'core', 'app-contract.ts')
+
+function hashClosure(hash: Hash, from: string, entry: string) {
+  for (const path of importClosure(entry)) hash.update(relative(from, path)).update('\0').update(readFileSync(path)).update('\0')
+}
+
+export function codeOf(entry: string): string {
+  const hash = createHash('sha256')
+  hashClosure(hash, dirname(entry), entry)
+  return hash.digest('hex')
+}
 
 function sourceHash(appDir: string): string {
   const hash = createHash('sha256')
@@ -20,7 +33,7 @@ function sourceHash(appDir: string): string {
     }
   }
   walk('')
-  for (const path of importClosure(join(appDir, BUNDLED_FROM_OUTSIDE))) hash.update(relative(appDir, path)).update('\0').update(readFileSync(path)).update('\0')
+  hashClosure(hash, appDir, join(appDir, BUNDLED_FROM_OUTSIDE))
   return hash.digest('hex')
 }
 
@@ -35,13 +48,66 @@ function importClosure(entry: string): string[] {
   return [...seen].sort()
 }
 
+export function builtStamp(dist: string): string | undefined {
+  try {
+    return readFileSync(join(dist, BUILT_FROM), 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+}
+
+export function appIsBuilt(appDir: string): boolean {
+  return !existsSync(join(appDir, 'package.json')) || builtStamp(join(appDir, 'dist')) === sourceHash(appDir)
+}
+
 export function ensureAppBuilt(appDir: string, npm: RunNpm): AppBuild {
-  if (!existsSync(join(appDir, 'package.json'))) return { ready: true }
+  if (appIsBuilt(appDir)) return { ready: true }
   const want = sourceHash(appDir), stamp = join(appDir, 'dist', BUILT_FROM)
-  if (existsSync(stamp) && readFileSync(stamp, 'utf8') === want) return { ready: true }
+  unlinkLinkedPackages(appDir)
   for (const step of [['ci', '--include=dev', '--no-audit', '--no-fund', '--no-update-notifier', '--loglevel=error'], ['run', 'build', '--silent']]) {
     if (!npm(step)) return { failed: `npm ${step.slice(0, 2).join(' ')} failed in ${appDir}` }
   }
   writeFileSync(stamp, want)
   return { ready: true }
+}
+
+const BUILD_WAIT_MS = 5 * 60_000, JUST_MADE_MS = 5_000
+const CANNOT_LOCK = new Set(['EACCES', 'EPERM', 'EROFS'])
+type Waiting = { everyMs?: number; waitMs?: number; waiting?: () => void }
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' } }
+const holderOf = (lock: string) => { try { return readFileSync(lock, 'utf8') } catch { return '' } }
+
+function abandoned(lock: string): boolean {
+  try {
+    const age = Date.now() - statSync(lock).mtimeMs, pid = Number(holderOf(lock))
+    return age > uptime() * 1000 || (pid > 0 ? !alive(pid) : age > JUST_MADE_MS)
+  } catch { return false }
+}
+
+async function takeBuild(lock: string): Promise<boolean> {
+  try {
+    writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+  } catch (e) {
+    const { code = '' } = e as NodeJS.ErrnoException
+    if (code !== 'EEXIST') throw e
+    if (abandoned(lock)) rmSync(lock, { force: true })
+    return false
+  }
+  await sleep(100)
+  return holderOf(lock) === String(process.pid)
+}
+
+export async function buildAlone<T>(lock: string, build: () => T, { everyMs = 300, waitMs = BUILD_WAIT_MS, waiting }: Waiting = {}): Promise<T> {
+  let said = false
+  for (const until = Date.now() + waitMs; Date.now() < until; await sleep(everyMs)) {
+    let mine: boolean
+    try { mine = await takeBuild(lock) } catch (e) {
+      if (CANNOT_LOCK.has((e as NodeJS.ErrnoException).code ?? '')) return build()
+      throw e
+    }
+    if (mine) try { return build() } finally { rmSync(lock, { force: true }) }
+    if (!said && existsSync(lock)) { said = true; waiting?.() }
+  }
+  throw new Error('another build of the app page did not end')
 }

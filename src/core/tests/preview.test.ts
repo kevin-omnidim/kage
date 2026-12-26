@@ -35,3 +35,15 @@ test('any other tool shows one field per line, long text kept whole', () => {
     'channel_id: C1\nmessage: Hi team\n  line 2\nunfurl: false\nblocks: [1]',
   )
 })
+
+test('a schedule with a probe shows the pinned command with real line breaks ahead of the trigger', () => {
+  assert.equal(
+    approvalPreview('mcp__kage__schedule', { on_channel: { channel: 'CTEST9', match: '^ERROR' }, probe: { command: 'cd /srv &&\n./read.sh "prod"', reads: ['/var/log/app.log'] }, prompt: 'triage it' }),
+    'command: cd /srv &&\n  ./read.sh "prod"\nreads: ["/var/log/app.log"]\non_channel: {"channel":"CTEST9","match":"^ERROR"}\nprompt: triage it',
+  )
+})
+
+test('an edit that changes every match says so, since the card shows the lines once', () => {
+  assert.equal(approvalPreview('Edit', { file_path: '/a/b.py', old_string: '100', new_string: '0', replace_all: true }), '/a/b.py\nEvery match in the file:\n- 100\n+ 0')
+  assert.equal(approvalPreview('MultiEdit', { file_path: '/a/b.py', edits: [{ old_string: '1', new_string: '2' }, { old_string: '3', new_string: '4', replace_all: true }] }), '/a/b.py\n- 1\n+ 2\n\nEvery match in the file:\n- 3\n+ 4')
+})

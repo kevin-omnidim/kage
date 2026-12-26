@@ -4,10 +4,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appSettings } from '../app-settings.ts'
+import { optionRows } from '../../core/app-options.ts'
 import { ownerProfile } from '../owner-profile.ts'
 import type { Config } from '../../core/config.ts'
 
-function setup(start: object = { version: 1, name: 'kage' }, runner: { state: string; cause?: string } = { state: 'ready' }) {
+function setup(start: object = { version: 1, name: 'kage' }, runner: { state: string; cause?: string } = { state: 'ready' }, platform: NodeJS.Platform = 'darwin') {
   const dir = mkdtempSync(join(tmpdir(), 'kage-settings-'))
   const envFile = join(dir, 'env')
   writeFileSync(join(dir, 'config.json'), JSON.stringify(start))
@@ -15,7 +16,7 @@ function setup(start: object = { version: 1, name: 'kage' }, runner: { state: st
   const profile = ownerProfile({ saved: { load: n => store.get(n), save: (n, v) => void store.set(n, v) }, say: async () => true, now: () => 5 })
   const away = { on: false, until: undefined as number | undefined }
   const running = start as Config
-  const s = appSettings({ envFile, profile, running: () => running, runner: () => runner, away: () => away })
+  const s = appSettings({ envFile, profile, running: () => running, runner: () => runner, away: () => away, platform })
   const onDisk = () => JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')) as Config
   return { s, profile, away, onDisk, dir }
 }
@@ -26,7 +27,7 @@ delete process.env.KAGE_THREAD
 test('the first-run save writes the profile and the config in one call, and says which part waits for a quiet Kage', () => {
   const t = setup()
   const r = t.s.save({ name: 'Sam', channel: 'app', phone: '+15550100123', notifications: true })
-  assert.deepEqual(r, { ok: true, saved: [{ field: 'name', applies: 'now' }, { field: 'channel', applies: 'when Kage is quiet' }, { field: 'phone', applies: 'now' }, { field: 'notifications', applies: 'when Kage is quiet' }] })
+  assert.deepEqual(r, { ok: true, saved: [{ field: 'name', applies: 'now' }, { field: 'channel', applies: 'when Kage is quiet' }, { field: 'phone', applies: 'now' }, { field: 'notifications', applies: 'now' }] })
   assert.equal(t.profile.get().facts.name?.value, 'Sam')
   assert.equal(t.profile.get().facts.phone?.value, '+15550100123')
   assert.equal(t.profile.get().facts.phone?.source, 'asked')
@@ -106,4 +107,73 @@ test('the app turns the Gmail watch on and off, and reads it back', () => {
   assert.equal((t.s.read() as { gmailWatch: boolean }).gmailWatch, true)
   t.s.save({ gmailWatch: false })
   assert.equal((t.s.read() as { gmailWatch: boolean }).gmailWatch, false)
+})
+
+const USUAL = { folder: 'kage-voice', model: 'sonnet', perHour: 300, keepWarm: 10 }
+
+test('voice settings apply to the next talk, so saving one never waits for a restart', () => {
+  const t = setup()
+  assert.deepEqual((t.s.read() as { talk: object }).talk, { on: true, voice: 'mac', host: null, language: '', ...USUAL })
+  const saved = t.s.save({ talkVoice: 'ryan', talkHost: 'my-pc' }) as { saved: { applies: string }[] }
+  assert.deepEqual(saved.saved.map(s => s.applies), ['now', 'now'])
+  assert.deepEqual(t.onDisk().talk, { voice: 'ryan', host: 'my-pc' })
+  const seen = t.s.read() as { talk: object; waiting: string[] }
+  assert.deepEqual(seen.talk, { on: true, voice: 'ryan', host: 'my-pc', language: '', ...USUAL })
+  assert.deepEqual(seen.waiting, [])
+  t.s.save({ talkLanguage: 'hi_IN' })
+  assert.equal(t.onDisk().talk?.language, 'hi_IN')
+  t.s.save({ talkLanguage: '' })
+  assert.equal(t.onDisk().talk?.language, undefined)
+  t.s.save({ talkHost: '' })
+  assert.deepEqual((t.s.read() as { talk: object }).talk, { on: true, voice: 'ryan', host: null, language: '', ...USUAL })
+})
+
+test('every voice setting can be changed from the app, and emptying one brings back the usual value', () => {
+  const t = setup(), view = () => (t.s.read() as { talk: Record<string, unknown> }).talk
+  t.s.save({ talkFolder: 'voices/kage', talkModel: 'claude-opus-5-6', talkPerHour: 60, talkKeepWarm: 30 })
+  assert.deepEqual(view(), { on: true, voice: 'mac', host: null, language: '', folder: 'voices/kage', model: 'claude-opus-5-6', perHour: 60, keepWarm: 30 })
+  t.s.save({ talkFolder: '', talkModel: '' })
+  assert.deepEqual(view(), { on: true, voice: 'mac', host: null, language: '', ...USUAL, perHour: 60, keepWarm: 30 })
+  assert.match((t.s.save({ talkPerHour: 0 }) as { refused: string }).refused, /talkPerHour is a whole number/)
+  assert.match((t.s.save({ talkModel: '--resume' }) as { refused: string }).refused, /talkModel/)
+})
+
+test('voice is off where Kage does not run on a Mac, so the app shows no call button', () => {
+  assert.equal((setup(undefined, undefined, 'linux').s.read() as { talk: { on: boolean } }).talk.on, false)
+})
+
+test('the settings say whether nobody has used this Kage yet', () => {
+  const t = setup()
+  const read = (fresh?: () => boolean) => appSettings({ envFile: join(t.dir, 'env'), profile: t.profile, running: () => ({ version: 1 }), runner: () => ({ state: 'unchecked' }), away: () => ({ on: false }), ...fresh && { fresh } }).read().fresh
+  assert.equal(read(() => true), true)
+  assert.equal(read(() => false), false)
+  assert.equal(read(), false)
+})
+
+test('an install is new only with no Slack, no home channel and no sessions', async () => {
+  const { isNewInstall } = await import('../app-settings.ts')
+  const nothing = { slackOff: true, slackTrouble: false, channel: undefined, sessions: 0 }
+  assert.equal(isNewInstall(nothing), true)
+  assert.equal(isNewInstall({ ...nothing, slackOff: false }), false)
+  assert.equal(isNewInstall({ ...nothing, slackTrouble: true }), false)
+  assert.equal(isNewInstall({ ...nothing, channel: 'app' }), false)
+  assert.equal(isNewInstall({ ...nothing, sessions: 1 }), false)
+})
+
+test('a saved limit that is not running yet is listed as waiting by its name on the screen, and notifications never wait', () => {
+  const t = setup()
+  const label = optionRows({ config: { version: 1 } as Config, secrets: {} }).find(o => o.key === 'jobs.dailyUsd')!.label
+  writeFileSync(join(t.dir, 'config.json'), JSON.stringify({ version: 1, name: 'kage', jobs: { dailyUsd: 2.5 }, app: { notifications: false } }))
+  assert.deepEqual((t.s.read() as { waiting: string[] }).waiting, [label])
+})
+
+test('the read says whether Kage has a way to call the phone', () => {
+  const calls = (start?: object) => (setup(start).s.read() as { calls: boolean }).calls
+  assert.equal(calls(), false)
+  const t = setup({ version: 1, connectors: { call: { command: '/bin/dial' } } }), can = () => (t.s.read() as { calls: boolean }).calls
+  assert.equal(can(), false, 'a call also needs the voice token')
+  writeFileSync(join(t.dir, 'secrets.json'), JSON.stringify({ voiceToken: 'test-voice-token-0123456789abcdef' }), { mode: 0o600 })
+  assert.equal(can(), true)
+  writeFileSync(join(t.dir, 'config.json'), JSON.stringify({ version: 1 }))
+  assert.equal(can(), false, 'a voice token alone calls nobody')
 })

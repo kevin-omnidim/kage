@@ -406,7 +406,7 @@ test('removing the last db_read kagelet keeps the read command the owner approve
 })
 
 const gmail = { ...job, tools: ['WebSearch', 'mcp__gmail__send'] }
-test('revoking one tool takes it from every kagelet that got it by standing approval, and the next one asks again', async () => {
+test('revoking one tool takes it from every kagelet that holds it, its own card included, and the next one asks again', async () => {
   const t = manager(), y = owner(true)
   assert.match(await t.m.manage({ action: 'revoke', name: 'mcp__gmail__send' }, 1), /no standing approval/i)
   await t.m.manage({ action: 'save', name: 'mail', ...gmail }, 1, y.ask)
@@ -414,12 +414,12 @@ test('revoking one tool takes it from every kagelet that got it by standing appr
   await t.m.manage({ action: 'save', name: 'third', ...gmail, tools: ['mcp__gmail__send', 'mcp__notion__update_page'] }, 3, y.ask)
   assert.equal(y.cards.length, 2)
   t.synced.length = 0
-  assert.match(await t.m.manage({ action: 'revoke', name: 'mcp__gmail__send' }, 4), /revoked.*other, third/)
+  assert.match(await t.m.manage({ action: 'revoke', name: 'mcp__gmail__send' }, 4), /revoked.*mail, other, third/)
   assert.deepEqual(t.synced, [4])
   assert.match(readFileSync(`${t.dir}/other/job.md`, 'utf8'), /^tools: WebSearch$/m)
   assert.match(readFileSync(`${t.dir}/third/job.md`, 'utf8'), /^tools: mcp__notion__update_page$/m)
-  assert.match(readFileSync(`${t.dir}/mail/job.md`, 'utf8'), /^tools: WebSearch, mcp__gmail__send$/m)
-  assert.deepEqual(t.grants.filter(g => g[1] === 'revoked').map(g => [g[0], g[3]]), [['other', 'mcp__gmail__send'], ['third', 'mcp__gmail__send']])
+  assert.match(readFileSync(`${t.dir}/mail/job.md`, 'utf8'), /^tools: WebSearch$/m)
+  assert.deepEqual(t.grants.filter(g => g[1] === 'revoked').map(g => [g[0], g[3]]), [['mail', 'mcp__gmail__send'], ['other', 'mcp__gmail__send'], ['third', 'mcp__gmail__send']])
   await t.m.manage({ action: 'save', name: 'other', ...gmail }, 5, y.ask)
   assert.equal(y.cards.length, 3)
   await t.m.manage({ action: 'save', name: 'fourth', ...job, tools: ['mcp__notion__update_page'] }, 6, y.ask)
@@ -640,4 +640,38 @@ test('a kagelet\'s approved memory notes ride in its schedule prompt, and a new 
   syncKagelets([file()], store, 9000, () => {}, 10, name => name === 'deploys' ? notes : [])
   assert.match(store.schedules()[0]!.prompt, /## b\.md/)
   assert.equal(store.schedules()[0]!.lastFired, 5000)
+})
+
+test('a kagelet that stops on a mistake is told to the owner once, also after a restart, and again for a new mistake', () => {
+  const store = openStore(':memory:')
+  const told: string[] = []
+  const look = (text: string) => syncKagelets([{ name: 'typo', text }], store, 1000, () => {}, 10, () => [], line => told.push(line))
+  look(file('0 9 * * weekdays').text)
+  look(file('0 9 * * weekdays').text)
+  assert.deepEqual([told.length, store.load('broken-kagelets')], [1, { typo: told[0] }])
+  look(file('0 99 * * *').text)
+  assert.equal(told.length, 2)
+  look(file().text)
+  look(file('0 99 * * *').text)
+  assert.equal(told.length, 3)
+})
+
+test('an archived kagelet with a mistake in its file tells the owner nothing', () => {
+  const told: string[] = []
+  syncKagelets([{ name: 'old', text: file('0 99 * * *').text.replace('---\nSummarise', 'archived: 2026-12-01\n---\nSummarise') }], openStore(':memory:'), 1000, () => {}, 10, () => [], line => told.push(line))
+  assert.deepEqual(told, [])
+})
+
+test('the manager saves a kagelet that only takes hand-overs, keeps the line, lists it, and never runs it on its own', async () => {
+  const t = manager()
+  const takes = { action: 'save' as const, name: 'drafts', thread: LINK, tools: [], job: 'Draft the reply.', why: 'w', takes: 'customer replies to draft' }
+  assert.equal(await t.m.manage(takes, 0), 'saved drafts: takes customer replies to draft, tools none. It posts in its thread.')
+  const { takes: _, ...again } = takes
+  await t.m.manage(again, 1)
+  assert.match(t.m.list(2), /takes: customer replies to draft/)
+  assert.match(await t.m.manage({ action: 'run', name: 'drafts' }, 3), /runs only when work is handed to it.*tell_kagelet/)
+  assert.deepEqual(t.ran, [])
+  assert.match(await t.m.manage({ action: 'pause', name: 'drafts' }, 4), /paused/)
+  assert.equal(await t.m.manage({ action: 'resume', name: 'drafts' }, 5), 'drafts takes work again within a minute.')
+  assert.match(await t.m.manage({ ...takes, takes: '' }, 6), /^not saved: .*schedule/)
 })

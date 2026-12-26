@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { join } from 'node:path'
 import { appToken, readToken } from '../owner-key.ts'
 import { KEY, call, setup, type Reply } from './app-bridge-setup.ts'
 
@@ -45,6 +47,13 @@ test('a saved html file is served as a page the app can frame, scripts still off
   assert.equal(md.status, 200)
   const notes = await call(port, 'GET', '/api/file?ref=C0TEST1_1.1_%2Fnotes.md', { cookie })
   assert.match(String(notes.headers['content-type']), /text\/plain/)
+})
+
+test('the app page may run its own sound cleaner, and still no script from a string', async t => {
+  const { port, signIn } = await setup(t)
+  const page = await call(port, 'GET', '/', { cookie: await signIn() })
+  const scripts = String(page.headers['content-security-policy']).split('; ').find(p => p.startsWith('script-src'))
+  assert.equal(scripts, "script-src 'self' 'wasm-unsafe-eval'")
 })
 
 test('mint needs the app token, so only the owner terminal can open a session', async t => {
@@ -147,7 +156,7 @@ test('the page is served from the built folder with headers that keep it in its 
 
 test('ping says it is the bridge, so kage app can tell it from another program on the port', async t => {
   const { port } = await setup(t)
-  assert.deepEqual(JSON.parse((await call(port, 'GET', '/api/ping')).body), { app: 'kage-app-bridge' })
+  assert.deepEqual(JSON.parse((await call(port, 'GET', '/api/ping')).body), { app: 'kage-app-bridge', code: 'test-code' })
 })
 
 test('the hub being down gets 503, not a crash', async t => {
@@ -177,12 +186,20 @@ function act(port: number, action: string, body: string, headers: Record<string,
   })
 }
 
+test('every message and answer typed in the app here says it came from the computer', async t => {
+  const { port, hub, signIn } = await setup(t, q => ({ type: q.type, ok: true }))
+  const cookie = await signIn()
+  const sent = { tell: { key: 'mac:a1', text: 'go' }, discuss: { key: 'C0TEST1:1.1', text: 'go' }, start: { text: 'go' }, verdict: { id: 'abcde', behavior: 'allow' }, inbox: { thread: 'C0TEST1:1.1', when: '2026-12-09T08:00:00.000Z', action: 'answer', text: 'yes' } }
+  for (const [name, body] of Object.entries(sent)) assert.equal((await act(port, name, JSON.stringify(body), { cookie, origin: `http://127.0.0.1:${port}` })).status, 200, name)
+  assert.deepEqual(hub.asked.map(q => [q.type, (q as { onComputer?: true }).onComputer]), Object.keys(sent).map(name => [name, true]))
+})
+
 test('an action from the app reaches the hub as the owner, with only its own fields', async t => {
   const { port, hub, signIn } = await setup(t, q => ({ type: q.type, ok: true }))
   const cookie = await signIn()
   const r = await act(port, 'tell', JSON.stringify({ key: 'C0TEST1:1.1', text: 'ship it', ownerKey: 'forged', type: 'quiesce' }), { cookie, origin: `http://127.0.0.1:${port}` })
   assert.equal(r.status, 200, r.body)
-  assert.deepEqual(hub.asked, [{ type: 'tell', key: 'C0TEST1:1.1', text: 'ship it', via: 'app', ownerKey: KEY }])
+  assert.deepEqual(hub.asked, [{ type: 'tell', key: 'C0TEST1:1.1', text: 'ship it', onComputer: true, via: 'app', ownerKey: KEY }])
   assert.ok(!r.body.includes(KEY))
 })
 
@@ -294,6 +311,26 @@ test('a hub answer that holds a secret reaches the event stream as an error, nev
   assert.ok(!text.includes(KEY))
 })
 
+test('a quiet stream keeps beating, so a page can tell a live stream from a dead one', { timeout: 5_000 }, async t => {
+  const { port, signIn } = await setup(t, q => ({ type: q.type, rows: [] }))
+  const live = stream(port, await signIn())
+  t.after(live.close)
+  assert.equal(await live.opened, 200)
+  const beats = (text: string) => text.split('event: beat\ndata: {').length - 1
+  assert.ok(beats(await live.until(s => beats(s) >= 3)) >= 3)
+})
+
+test('each beat names the build of the page being served, and a new build shows on the open stream', { timeout: 5_000 }, async t => {
+  const { port, signIn, dist } = await setup(t, q => ({ type: q.type, rows: [] }))
+  writeFileSync(join(dist, '.built-from'), 'build-one')
+  const live = stream(port, await signIn())
+  t.after(live.close)
+  assert.equal(await live.opened, 200)
+  assert.match(await live.until(s => s.includes('build-one')), /event: beat\ndata: \{"build":"build-one"\}\n\n/)
+  writeFileSync(join(dist, '.built-from'), 'build-two')
+  assert.match(await live.until(s => s.includes('build-two')), /\{"build":"build-two"\}/)
+})
+
 test('the event stream needs a session', { timeout: 5_000 }, async t => {
   const { port, hub } = await setup(t)
   const live = stream(port, 'kage_app=1.abc.def')
@@ -341,4 +378,62 @@ test('a saved token never reaches the page: an answer holding the owner key is r
   const { port, signIn } = await setup(t, q => ({ type: q.type, owner: { name: KEY } }))
   const r = await call(port, 'GET', '/api/settings', { cookie: await signIn() })
   assert.equal(r.status, 502)
+})
+
+test('a search reaches the hub with the owner key only for a signed-in page of the app itself', async t => {
+  const h = await setup(t, q => ({ type: q.type, hits: [], more: false }))
+  assert.equal((await call(h.port, 'GET', '/api/search?q=walnut')).status, 401)
+  const cookie = await h.signIn()
+  assert.equal((await call(h.port, 'GET', '/api/search?q=walnut', { cookie, 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.deepEqual(h.hub.asked.filter(q => q.type === 'search'), [])
+  assert.equal((await call(h.port, 'GET', '/api/search?q=walnut', { cookie })).status, 200)
+  assert.deepEqual(h.hub.asked.filter(q => q.type === 'search'), [{ type: 'search', query: 'walnut', ownerKey: KEY }])
+})
+
+async function until(done: () => boolean) {
+  for (let i = 0; !done(); i++) {
+    assert.ok(i < 200, 'it did not happen within 2 seconds')
+    await new Promise(next => setTimeout(next, 10))
+  }
+}
+
+test('a newer search from the same app, or a closed page, drops the hub question of the older one', async t => {
+  const dropped: string[] = []
+  const h = await setup(t, (q, gone) => {
+    if (q.query === 'quick') return { type: q.type, hits: [], more: false }
+    gone?.(() => dropped.push(String(q.query)))
+    return undefined
+  })
+  const cookie = await h.signIn()
+  const older = call(h.port, 'GET', '/api/search?q=older', { cookie })
+  await until(() => h.hub.asked.some(q => q.query === 'older'))
+  assert.equal((await call(h.port, 'GET', '/api/search?q=quick', { cookie })).status, 200)
+  await until(() => dropped.includes('older'))
+  assert.equal(JSON.parse((await older).body).partial, true)
+  const page = new AbortController()
+  const closed = fetch(`http://127.0.0.1:${h.port}/api/search?q=closed`, { headers: { cookie }, signal: page.signal }).catch(() => 'closed')
+  await until(() => h.hub.asked.some(q => q.query === 'closed'))
+  page.abort()
+  assert.equal(await closed, 'closed')
+  await until(() => dropped.includes('closed'))
+})
+
+test('permissions are listed and removed only for a signed-in page, with the owner key and an id', async t => {
+  const h = await setup(t, q => ({ type: q.type, rows: [], text: 'removed' }))
+  const host = `127.0.0.1:${h.port}`, post = (cookie: string | undefined, body: object) => call(h.port, 'POST', '/api/act/permission-remove', { ...cookie && { cookie }, origin: `http://${host}`, 'content-type': 'application/json' }, Buffer.from(JSON.stringify(body)))
+  assert.equal((await call(h.port, 'GET', '/api/permissions')).status, 401)
+  assert.equal((await post(undefined, { id: 'trust:T1' })).status, 401)
+  const cookie = await h.signIn()
+  assert.equal((await post(cookie, { id: 7 })).status, 400)
+  assert.equal(h.hub.asked.length, 0)
+  assert.equal((await call(h.port, 'GET', '/api/permissions', { cookie })).status, 200)
+  assert.equal((await post(cookie, { id: 'trust:T1' })).status, 200)
+  assert.deepEqual(h.hub.asked.map(q => [q.type, q.id, q.ownerKey]), [['permissions', undefined, KEY], ['permission-remove', 'trust:T1', KEY]])
+})
+
+test('an action the hub takes too long to answer is not called undone: it may have happened', async t => {
+  const { port, signIn } = await setup(t, () => undefined)
+  const cookie = await signIn()
+  const sent = await act(port, 'tell', JSON.stringify({ key: 'dm', text: 'hi' }), { cookie, origin: `http://127.0.0.1:${port}` })
+  assert.deepEqual([sent.status, JSON.parse(sent.body).code], [504, 'no-answer'])
 })

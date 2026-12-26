@@ -1,19 +1,17 @@
 import { useCallback, useState } from 'react';
-import { capAttachments } from './guard.ts';
+import { addFiles, emptyHeld, removeFile, type Held } from './attachments.ts';
 
-export type Attachments = { files: File[]; notice?: string; add: (incoming: File[]) => void; remove: (index: number) => void; clear: () => void };
+export type { Upload } from './attachments.ts';
+export type Attachments = Held & {
+  add: (incoming: File[]) => void;
+  remove: (index: number) => void;
+};
 
-export function useAttachments(): Attachments {
-  const [state, setState] = useState<{ files: File[]; notice?: string }>({ files: [] });
-  const add = useCallback((incoming: File[]) => {
-    setState(before => {
-      const { files, notice } = capAttachments(before.files, incoming);
-      return { files, ...(notice && { notice }) };
-    });
-  }, []);
-  const remove = useCallback((index: number) => setState(before => ({ files: before.files.filter((_, i) => i !== index) })), []);
-  const clear = useCallback(() => setState({ files: [] }), []);
-  return { ...state, add, remove, clear };
+export function useAttachments({ most = Infinity, start }: { most?: number; start?: Partial<Held> } = {}): Attachments {
+  const [state, setState] = useState<Held>({ ...emptyHeld, ...start });
+  const add = useCallback((incoming: File[]) => setState(held => addFiles(held, incoming, most)), [most]);
+  const remove = useCallback((index: number) => setState(held => removeFile(held, index)), []);
+  return { ...state, add, remove };
 }
 
 export function sizeLabel(bytes: number): string {

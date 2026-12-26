@@ -1,234 +1,76 @@
-import { useEffect, useState } from 'react';
-import { Shell, type SideParts } from '../design/Shell.tsx';
-import { Mark, type MarkKind } from '../design/Mark.tsx';
+import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '../design/Button.tsx';
 import { Banner, Skeleton } from '../design/Feedback.tsx';
-import { FormGroup, FormPage, FormRow, InfoRow } from '../design/Form.tsx';
-import { Segmented } from '../design/Segmented.tsx';
-import { Switch } from '../design/Switch.tsx';
-import { TextField } from '../design/TextField.tsx';
-import { OwnerAvatar, GlyphTile, KageAvatar } from '../design/Avatar.tsx';
-import { NAME_MAX, cleanName, cleanPhone, phoneProblem } from '../design/firstrun.ts';
-import { e164, type Channel, type SettingsView } from '../hub-client/settings.ts';
+import { FormPage } from '../design/Form.tsx';
+import { usePhone } from '../design/phone.ts';
+import { Shell, type SideParts } from '../design/Shell.tsx';
+import { Tabs } from '../design/Tabs.tsx';
+import { there } from '../hub-client/computer.ts';
+import { throughDoor } from '../hub-client/door.ts';
 import type { Runner } from '../hub-client/health.ts';
-import { ageLabel } from '../hub-client/sidebar.ts';
-import { usd, useSpend } from './Details.tsx';
+import { shownName } from '../hub-client/kage-name.ts';
+import { AlertsPage, DeviceAlerts } from './AlertSettings.tsx';
+import { ComputerOnly } from './ComputerOnly.tsx';
+import { Connectors } from './Connectors.tsx';
+import { AppearanceGroup, GeneralPage, type OpenSetup } from './GeneralSettings.tsx';
+import { KagePage } from './KageSettings.tsx';
+import { PhoneSection } from './PhoneSection.tsx';
+import { claudeTrouble } from './runner-state.ts';
+import { SECTIONS, type Section } from './settings-sections.ts';
 import type { SettingsState } from './useSettings.ts';
-import { chooseTheme, savedTheme, type Theme } from '../host/theme.ts';
-import { askToNotify, notifyPermission, testNotify } from '../host/alerts.ts';
+import { VoiceGroup } from './VoiceSettings.tsx';
 import styles from './Settings.module.css';
-
-const VIA: Record<'sdk' | 'panes', string> = { sdk: 'Agent SDK, with the kage plugin', panes: 'Terminal panes' };
-
-function since(at: number, now: number) {
-  const age = ageLabel(at, now);
-  return /^\d+[mh]$/.test(age) ? `${age} ago` : age === 'now' ? 'just now' : `on ${age}`;
-}
-
-function runnerState(runner: Runner, now: number): { mark: MarkKind; state: string; line: string } {
-  switch (runner.state) {
-    case 'unknown': return { mark: 'pause', state: 'Not known', line: 'This kage does not report runs yet. Update it with kage update.' };
-    case 'unchecked': return { mark: 'idle', state: 'Not checked yet', line: 'kage checks it on the first message it runs.' };
-    case 'ready': return { mark: 'done', state: 'Working', line: `Last answered ${since(runner.at, now)}.` };
-    case 'failing': return { mark: 'failed', state: 'Not working', line: `${runner.fix} Failing since ${since(runner.since, now)}.` };
-  }
-}
-
-type Change = SettingsState['change'];
-
-const CHANNELS = [{ value: 'app', label: 'This app' }, { value: 'slack', label: 'Slack DM' }] as const;
-
-function ProfileGroup({ view, change, saving }: { view: SettingsView; change: Change; saving?: boolean }) {
-  const [phone, setPhone] = useState(view.phone);
-  const [name, setName] = useState(view.ownerName ?? '');
-  const bad = phoneProblem(phone);
-  const saveName = () => { const next = name.trim(); if (next && next !== view.ownerName) void change({ name: next }, v => ({ ...v, ownerName: next })); };
-  const savePhone = () => { if (!bad && phone !== view.phone) void change({ phone: e164(phone) }, v => ({ ...v, phone })); };
-  return (
-    <FormGroup title="Profile">
-      <FormRow lead={<OwnerAvatar name={view.ownerName ?? 'You'} size={44} />} label={view.ownerName ?? 'You'} description={`Shown when ${view.kageName} speaks for you`} />
-      <FormRow label="Your name">
-        <TextField disabled={saving} label="Your name" value={name} maxLength={80} onChange={e => setName(e.target.value)} onBlur={saveName} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-      </FormRow>
-      <FormRow lead={<GlyphTile name="call" />} label="Your phone, for a P0" description="Called only when something is down and you are away." below={bad && <p className={styles.bad} role="alert">{bad}</p>}>
-        <TextField disabled={saving} label="Your phone number" type="tel" inputMode="tel" autoComplete="tel" placeholder="+1 555 010 0000" bad={Boolean(bad)} value={phone} onChange={e => setPhone(cleanPhone(e.target.value))} onBlur={savePhone} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-      </FormRow>
-    </FormGroup>
-  );
-}
-
-function NotifyPermissionRow() {
-  const [perm, setPerm] = useState(notifyPermission);
-  if (perm === 'unsupported') return null;
-  const native = perm === 'native';
-  const hint = native ? 'Manage Kage in System Settings → Notifications.' : perm === 'denied' ? 'Allow notifications in your browser settings.' : 'Allow notifications for this site.';
-  return (
-    <FormRow label={native ? 'Mac notifications' : 'Browser notifications'} description={perm === 'granted' ? 'Allowed in this browser.' : hint}>
-      {native || perm === 'granted'
-        ? <Button size="small" onClick={() => void testNotify()}>Send a test</Button>
-        : <Button size="small" disabled={perm === 'denied'} onClick={() => void askToNotify().then(() => setPerm(notifyPermission()))}>Allow</Button>}
-    </FormRow>
-  );
-}
 
 const WAITING_LABELS: Record<string, string> = { channel: 'Questions channel', notifications: 'Notifications', gmailWatch: 'Mail watch', name: 'Your name', phone: 'Phone', kageName: 'Kage name' };
 
-function ChannelGroup({ view, change, saving }: { view: SettingsView; change: Change; saving?: boolean }) {
-  const waiting = view.waiting.length ? ` Waiting to apply: ${view.waiting.map(f => WAITING_LABELS[f] ?? f).join(', ')}.` : '';
-  const note = (view.channel === 'app' ? 'Asks arrive as notifications. If the app is closed, they go to Slack.' : 'Asks arrive in your direct message with kage. This app still shows every ask.') + waiting;
-  const awayUntil = view.away.until ? new Date(view.away.until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+export type SettingsProps = { side: SideParts; talkBar?: ReactNode; section: Section; onSection: (next: Section) => void; settings: SettingsState; runner: Runner; checking: boolean; onCheck: () => void; onWelcome?: OpenSetup };
+
+export function SettingsGate({ settings, children }: { settings: SettingsState; children: ReactNode }) {
+  const { loaded, loadFailed, retry, why, view } = settings;
   return (
-    <FormGroup title={`Where ${view.kageName} finds you`}>
-      <FormRow label="Questions and results go to" description={note}>
-        <Segmented label="Where kage finds you" options={CHANNELS} value={view.channel} disabled={saving} onChange={(channel: Channel) => void change({ channel }, v => ({ ...v, channel }))} />
-      </FormRow>
-      <FormRow label={`Notify me when ${view.kageName} asks`} description="Applies when kage is quiet.">
-        <Switch label="Notifications" checked={view.notifications} disabled={saving} onChange={notifications => void change({ notifications }, v => ({ ...v, notifications }))} />
-      </FormRow>
-      <NotifyPermissionRow />
-      <FormRow label="Tell me about mail that needs me" description="Kage watches your inbox and messages you when a mail needs an answer.">
-        <Switch label="Tell me about mail that needs me" checked={view.gmailWatch} disabled={saving} onChange={gmailWatch => void change({ gmailWatch }, v => ({ ...v, gmailWatch }))} />
-      </FormRow>
-      {view.away.on && <FormRow label="Away" description={`Kage is away${awayUntil ? ` until ${awayUntil}` : ''}. The stand-in answers simple things; everything else waits for you.`} />}
-    </FormGroup>
+    <>
+      {!loaded && <Skeleton lines={[60, 80, 70]} />}
+      {loaded && loadFailed && <Banner>Could not load your settings. Nothing was changed. <Button size="small" onClick={() => void retry()}>Try again</Button></Banner>}
+      {loaded && !loadFailed && view.waiting.length > 0 && <p className={styles.waits} role="status">Starts when {shownName(view.kageName)} is quiet: {view.waiting.map(f => WAITING_LABELS[f] ?? f).join(', ')}.</p>}
+      {loaded && !loadFailed && children}
+      {why && <div className={styles.trouble} role="alert"><Banner>{why}</Banner></div>}
+    </>
   );
 }
 
-function FactsGroup({ view, forget }: { view: SettingsView; forget: (key: string) => Promise<void> }) {
-  const who = view.kageName;
+export function SectionPage({ section, settings, runner, checking, onCheck, onWelcome }: Omit<SettingsProps, 'side' | 'talkBar' | 'onSection'>) {
+  const { view, change, forget, retry } = settings, more = { options: view.options, onSaved: () => void retry() };
+  const phone = usePhone(), here = throughDoor && <DeviceAlerts who={shownName(view.kageName)} on={view.notifications} />;
+  switch (section) {
+    case 'you': return <>{throughDoor && <AppearanceGroup />}{!(throughDoor && phone) && <ComputerOnly><GeneralPage view={view} change={change} forget={forget} onWelcome={onWelcome} /></ComputerOnly>}</>;
+    case 'kage': return <ComputerOnly><KagePage {...more} view={view} change={change} runner={runner} checking={checking} onCheck={onCheck} /></ComputerOnly>;
+    case 'alerts': return <>{here}{!(throughDoor && phone) && <ComputerOnly><AlertsPage view={view} change={change} onSaved={more.onSaved} /></ComputerOnly>}</>;
+    case 'phone': return throughDoor ? null : <PhoneSection />;
+    case 'voice': return <VoiceGroup view={view} change={change} />;
+    case 'connectors': return <Connectors settings={settings} />;
+  }
+}
+
+export const SavedNote = ({ settings }: { settings: SettingsState }) => <p aria-live="polite" className={styles.saved}>{settings.saving ? 'Saving…' : settings.savedNote}</p>;
+
+export function Settings({ side, talkBar, section, onSection, ...page }: SettingsProps) {
+  const { view } = page.settings;
+  const [byKeys, setByKeys] = useState(false), [way, setWay] = useState<'on' | 'back'>('on');
+  const top = useRef<HTMLDivElement>(null);
+  const tabs = SECTIONS.map(t => ({ id: t.id, label: t.id === 'kage' ? shownName(view.kageName) : t.label, count: t.id === 'kage' && claudeTrouble(page.runner, view) ? 1 : 0 }));
+  const show = (next: Section, keys: boolean) => { const at = (id: Section) => tabs.findIndex(t => t.id === id); setWay(at(next) < at(section) ? 'back' : 'on'); onSection(next); setByKeys(keys); top.current?.closest('[data-scroller]')?.scrollTo({ top: 0 }); };
   return (
-    <FormGroup title={`What ${who} knows about you`} note={`${who} adds to this as it learns, and uses it in every chat. Your phone and name live in Profile, so nothing is asked twice.`}>
-      {view.facts.length === 0 && <FormRow label={`Nothing yet. ${who} adds what it learns here.`} />}
-      {view.facts.map(f => (
-        <FormRow key={f.key} label={f.label} description={f.source}>
-          <span className={styles.fact}>{f.value}</span>
-          <Button onClick={() => void forget(f.key)}>Forget</Button>
-        </FormRow>
-      ))}
-    </FormGroup>
-  );
-}
-
-function ShadowGroup({ view, change, saving }: { view: SettingsView; change: Change; saving?: boolean }) {
-  const [name, setName] = useState(view.kageName);
-  const save = () => { if (name && name !== view.kageName) void change({ kageName: name }, v => ({ ...v, kageName: name })); };
-  return (
-    <FormGroup title="Your shadow">
-      <FormRow lead={<KageAvatar size={44} />} label={view.kageName} description="Its icon shows on every reply" />
-      <FormRow label="Name" description="The name your team tags in Slack and GitHub. Applies when kage is quiet.">
-        <TextField disabled={saving} label="Your shadow's name" value={name} maxLength={NAME_MAX} onChange={e => setName(cleanName(e.target.value))} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-      </FormRow>
-    </FormGroup>
-  );
-}
-
-type CodeProps = { view: SettingsView; runner: Runner; checking: boolean; onCheck: () => void };
-
-function ClaudeGroup({ view, runner, checking, onCheck }: CodeProps) {
-  const spend = useSpend();
-  const { mark, state, line } = runnerState(runner, Date.now());
-  const login = view.signedIn === false ? 'Claude Code is signed out. Run claude and sign in.' : `${line} kage uses its own seat, not yours.`;
-  return (
-    <FormGroup title="Claude Code" more={
-      <FormRow lead={<Mark kind={mark} />} label="Claude login" description={login} tone={runner.state === 'failing' || view.signedIn === false ? 'trouble' : undefined}>
-        <Button busy={checking} onClick={onCheck}>Check again</Button>
-      </FormRow>
-    }>
-      <InfoRow label="Status" value={state} />
-      {runner.state !== 'unknown' && runner.state !== 'failing' && <InfoRow label="Runs through" value={VIA[runner.via]} />}
-      {spend && <InfoRow label="Spent today" value={`${usd(spend.today)}, ${spend.turns} turns`} />}
-      {spend?.average !== undefined && <InfoRow label="7-day average" value={`${usd(spend.average)} a day`} />}
-    </FormGroup>
-  );
-}
-
-const THEMES = [{ value: 'system', label: 'Match Mac' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }] as const;
-
-function AppearanceGroup() {
-  const [theme, setTheme] = useState(savedTheme);
-  const pick = (next: Theme) => { setTheme(next); chooseTheme(next); };
-  return (
-    <FormGroup title="Appearance">
-      <FormRow label="Theme" description="Match Mac follows your Mac's light or dark setting.">
-        <Segmented label="Theme" options={THEMES} value={theme} onChange={pick} />
-      </FormRow>
-    </FormGroup>
-  );
-}
-
-type SettingsProps = { side: SideParts; settings: SettingsState; runner: Runner; checking: boolean; onCheck: () => void; onWelcome: (mode: 'preview' | 'review' | 'setup') => void };
-
-const SECTION_VALUES = ['you', 'kage', 'look'] as const;
-type Section = (typeof SECTION_VALUES)[number];
-const SECTIONS: { value: Section; label: string }[] = [
-  { value: 'you', label: 'You' },
-  { value: 'kage', label: 'Kage' },
-  { value: 'look', label: 'Look' },
-];
-
-function useSectionSpy(active: boolean): [Section, (section: Section) => void] {
-  const [section, setSection] = useState<Section>('you');
-  useEffect(() => {
-    if (!active) return;
-    const sections = SECTION_VALUES.map(v => document.getElementById(`settings-${v}`)).filter((el): el is HTMLElement => el !== null);
-    if (!sections.length) return;
-    const watch = new IntersectionObserver(entries => {
-      for (const entry of entries) if (entry.isIntersecting) setSection(entry.target.id.replace('settings-', '') as Section);
-    }, { root: sections[0]!.closest('[data-scroller]'), rootMargin: '-10% 0px -75% 0px' });
-    sections.forEach(el => watch.observe(el));
-    return () => watch.disconnect();
-  }, [active]);
-  return [section, setSection];
-}
-
-function jumpTo(section: Section) {
-  const el = document.getElementById(`settings-${section}`);
-  if (!el) return;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-}
-
-export function Settings({ side, settings, runner, checking, onCheck, onWelcome }: SettingsProps) {
-  const { view, loaded, loadFailed, saving, savedNote, retry, why, change, forget } = settings;
-  const shown = loaded && !loadFailed;
-  const [section, setSection] = useSectionSpy(shown);
-  return (
-    <Shell side={side} title="Settings" sub={`${view.kageName} on this Mac`}>
+    <Shell side={side} title="Settings" sub={`${shownName(view.kageName)} on ${there('this Mac')}`} composer={talkBar}>
       <FormPage>
-        {why && <Banner>{why}</Banner>}
-        {(saving || savedNote) && <p aria-live="polite" style={{ fontSize: 12.5, color: 'var(--text-3)', margin: '0 0 10px' }}>{saving ? 'Saving…' : savedNote}</p>}
-        {!loaded && <Skeleton lines={[60, 80, 70]} />}
-        {loaded && loadFailed && <Banner>Could not load your settings. Nothing was changed. <Button size="small" onClick={() => void retry()}>Try again</Button></Banner>}
-        {shown && (
-          <>
-            <div className={styles.segBar}>
-              <Segmented label="Settings sections" options={SECTIONS} value={section} onChange={next => { setSection(next); jumpTo(next); }} />
-            </div>
-            <div id="settings-you" className={styles.anchor}>
-              <ProfileGroup key={`p:${view.ownerName}:${view.phone}`} view={view} change={change} saving={saving} />
-              <ShadowGroup key={`s:${view.kageName}`} view={view} change={change} saving={saving} />
-              <ChannelGroup view={view} change={change} saving={saving} />
-              <FactsGroup view={view} forget={forget} />
-            </div>
-            <div id="settings-kage" className={styles.anchor}>
-              <ClaudeGroup view={view} runner={runner} checking={checking} onCheck={onCheck} />
-            </div>
-            <div id="settings-look" className={styles.anchor}>
-              <AppearanceGroup />
-              <FormGroup title="Welcome">
-                <FormRow label="Review open work" description="Choose accounts to check for unfinished commitments in a private chat.">
-                  <Button onClick={() => onWelcome('review')}>Review</Button>
-                </FormRow>
-                <FormRow label="Finish setup" description="Check where Kage reaches you and test notifications.">
-                  <Button onClick={() => onWelcome('setup')}>Set up</Button>
-                </FormRow>
-                <FormRow label="Show the welcome again" description="Go through the first-run steps again. Nothing is saved.">
-                  <Button onClick={() => onWelcome('preview')}>Show</Button>
-                </FormRow>
-              </FormGroup>
-            </div>
-          </>
-        )}
+        <SettingsGate settings={page.settings}>
+          <div ref={top} className={styles.tabBar}>
+            <Tabs label="Settings sections" tabs={tabs} current={section} onChange={show} focused={byKeys} />
+            <SavedNote settings={page.settings} />
+          </div>
+          <div key={section} role="tabpanel" aria-label={tabs.find(t => t.id === section)?.label} className={styles.pane} data-way={way}>
+            <SectionPage section={section} {...page} />
+          </div>
+        </SettingsGate>
       </FormPage>
     </Shell>
   );

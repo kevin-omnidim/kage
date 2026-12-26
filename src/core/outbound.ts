@@ -71,8 +71,9 @@ function splitLines(text: string, max: number): string[] {
     if (cur) parts.push(cur)
     let rest = line
     while (rest.length > max) {
-      parts.push(rest.slice(0, max))
-      rest = rest.slice(max)
+      const end = max > 1 && /[\ud800-\udbff]/.test(rest[max - 1]!) ? max - 1 : max
+      parts.push(rest.slice(0, end))
+      rest = rest.slice(end)
     }
     cur = rest
   }
@@ -81,6 +82,7 @@ function splitLines(text: string, max: number): string[] {
 }
 
 export const slackPlain = (t: string) => t.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+export const shortPlain = (t: string, max: number) => slackPlain(t.replace(/\s+/g, ' ').trim().slice(0, max))
 
 export function guardVerdict(out: string): { send: boolean; reason: string } {
   const line = out.trim().split('\n')[0] ?? ''

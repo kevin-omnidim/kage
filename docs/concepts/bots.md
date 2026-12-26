@@ -96,6 +96,7 @@ To remove a bot, delete its folder, and its chat goes with it. Its heartbeat goe
 - **One session.** At `harness.compactTokens` (200,000) the chat is summed up and goes on. The conversation itself is kept for good in the bot's `chat.jsonl`, and the bot looks up there, with `search_chat`, what the summary dropped.
 - **Heartbeat.** It looks at open work and writes to you only when there is news. An empty wake shows nothing. Each wake is a model turn over the whole chat, so three a day is the default. `jobs.dailyUsd` caps all scheduled runs together.
 - **Reminders and checks.** Ask for one in the chat. The run comes back to the same chat.
+- **A restart.** If Kage restarts while a bot works on your message, the bot goes on after the restart and first checks what it already did. A message from another bot is not repeated: the sender hears that the turn was cut.
 - **News while nobody watches.** The bot's face shows how many unread messages it has, and its eyes blink, until you open its chat. The count survives a restart.
 
 ## Between bots
@@ -149,6 +150,7 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 
 ## Decisions
 
+- 2026-12-26: work on the owner's message to a bot now goes on after a restart, because Kage does this for every chat. Messages between bots stay out of it, so nothing is done twice.
 - 2026-12-24: a quick voice answers in front of the working bot. Of 18 spoken messages half waited 8 seconds or more for a first word, and "Hello" took 70, because each went through the one busy session. A fast talker with a slower worker behind it is the known answer ([Talker-Reasoner](https://arxiv.org/abs/2410.08328)). It has no tools, so a misheard word can change nothing, and it hands over the owner's own words, not its summary of them.
 - 2026-12-24: Sonnet for the quick voice. Haiku was not faster to a first full sentence (1.7 against 1.5 to 2.2 seconds in the middle) and sent a question on that it had just answered.
 - 2026-12-24: Pocket TTS for the quick voice and Chatterbox for later answers: 0.2 against 0.7 seconds for a sentence, and 1 against 4.5 seconds from a cold start.
@@ -157,7 +159,7 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-24: with a Bluetooth headset, the Mac's own microphone listens while the lid is open. Switching a headset to its microphone takes about a second, makes its sound worse, and stopped the recorder, so the first press heard nothing while the notch said "Listening". The notch now says that only once sound arrives.
 - 2026-12-22: `memory: kage` points at Kage's folder and never copies it, so a lesson lives in one place.
 - 2026-12-22: bots show as a list in the sidebar, in place of the spaces list, not in a Herdr space of their own or a bar over the tabs. The owner does not use spaces and wants the bots one click away from any work, the way Grok Bot shows a roster of faces with their state. The hub no longer opens tabs for bots.
-- 2026-12-22: the design follows Hermes's bot chats: one session per bot, fire-and-forget messages, 4 hops, rooms with 3 rounds and 10 turns. See [ADR 0032](../adr/0032-a-bot-is-one-chat-that-never-ends.md).
+- 2026-12-22: the design follows Hermes's bot chats: one session per bot, fire-and-forget messages, 4 hops, rooms with 3 rounds and 10 turns. See [ADR 0037](../adr/0037-a-bot-is-one-chat-that-never-ends.md).
 - 2026-12-22: rooms stay short and `(pass)` is allowed, because agents in long debates drop right answers to agree with each other ([Talk Isn't Always Cheap](https://arxiv.org/abs/2509.05396)).
 - 2026-12-22: a message must carry its own context, because agents do not ask for what only another one knows ([hidden-profile study](https://arxiv.org/abs/2505.11556)), and passing raw history passes on its drift ([Inherited Goal Drift](https://arxiv.org/abs/2603.03258)).
 - 2026-12-22: silence is the default for a wake, because a needless interruption costs trust ([PRISM](https://arxiv.org/abs/2602.01532)).

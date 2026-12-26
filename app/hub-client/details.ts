@@ -1,5 +1,6 @@
 import { isObject, num, PLUMBING, str, UNREADABLE, whyRefused } from './chat.ts';
 import { getJson } from './fetch.ts';
+import { emojify } from '../text/emoji.ts';
 import type { ChatEntry } from '../../src/core/app-contract.ts';
 
 export type Link = { href: string; label: string };
@@ -82,8 +83,8 @@ const isRun = (r: unknown): r is KageletRun =>
 export function readKageletInfo(status: number, body: unknown): InfoRead {
   if (status !== 200) return { kind: 'failed', why: whyRefused(status, body) };
   if (!isObject(body) || !str(body.name) || !str(body.job) || !Array.isArray(body.runs)) return { kind: 'failed', why: UNREADABLE };
-  const objective = str(body.objective) ? String(body.objective) : undefined;
-  return { kind: 'info', info: { name: String(body.name), job: String(body.job), ...(objective && { objective }), runs: body.runs.filter(isRun) } };
+  const objective = str(body.objective) ? emojify(String(body.objective)) : undefined;
+  return { kind: 'info', info: { name: String(body.name), job: String(body.job), ...(objective && { objective }), runs: body.runs.filter(isRun).map(r => ({ ...r, report: emojify(r.report) })) } };
 }
 
 export function readSpend(status: number, body: unknown): Spend | undefined {
@@ -111,4 +112,9 @@ export function readPeople(status: number, body: unknown): Record<string, string
 export async function fetchPeople(): Promise<Record<string, string>> {
   const got = await getJson('/api/people');
   return got.status === 'closed' ? {} : readPeople(got.status, got.body);
+}
+
+export function askerName(who: string | undefined, nameOf: (id: string) => string | undefined): string | undefined {
+  const name = (who && SLACK_ID.test(who) ? nameOf(who) : who)?.trim();
+  return name || undefined;
 }

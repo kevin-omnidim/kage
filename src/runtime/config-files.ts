@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { badValue, Config, fromEnv, Secrets, SecretsFile, settingTier } from '../core/config.ts'
@@ -44,6 +44,7 @@ function checked<T>(schema: { parse: (x: unknown) => T }, name: string, value: u
 
 function write(file: string, data: unknown) {
   const tmp = `${file}.new`
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   rmSync(tmp, { force: true })
   writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
   renameSync(tmp, file)
@@ -91,6 +92,9 @@ export function sweepKeptCopies(envFile: string, now = new Date()): string[] {
   return gone
 }
 
+export const secretAnswers = (command: string) => new Promise<boolean>(done =>
+  execFile('/bin/sh', ['-c', command], { encoding: 'utf8', timeout: 30_000 }, (error, out) => done(!error && out.trim() !== '')))
+
 const secretOutputs = new Map<string, string | undefined>()
 export function secretOutput(command: string): string | undefined {
   if (!secretOutputs.has(command)) {
@@ -104,6 +108,7 @@ export function secretOutput(command: string): string | undefined {
 export function readSettings(envFile: string): { config: Config; secrets: Secrets; failed: () => SecretCommand[] } {
   const f = files(envFile)
   if (!existsSync(f.config)) {
+    if (!existsSync(f.legacy) && existsSync(f.secrets)) { const early = parse(SecretsFile, f.secrets); if (!early.slack) return { config: { version: 1 }, secrets: lazySecrets(early, secretOutput), failed: () => failedSecrets(early, secretOutput) } }
     if (!existsSync(f.legacy)) throw new Error(`No settings at ${f.dir}. Run kage setup first.`)
     return { ...fromEnv(parseEnv(readFileSync(f.legacy, 'utf8'))), failed: () => [] }
   }
@@ -125,16 +130,19 @@ export function updateSecrets(envFile: string, change: (s: SecretsFile) => Secre
   write(f.secrets, checked(SecretsFile, 'secrets.json', change(existsSync(f.secrets) ? parse(SecretsFile, f.secrets) : {})))
 }
 
-export function setKey(envFile: string, key: string, value: unknown) {
-  if (settingTier(key) === 'never') throw new Error(`${key} cannot be set this way`)
-  const { config } = readSettings(envFile)
+export function withKey(config: Config, key: string, value: unknown): Config {
   const next = structuredClone(config) as Record<string, any>
   const ks = key.split('.')
   const last = ks.pop()!
   let at = next
   for (const k of ks) at = (at[k] ??= {})
   at[last] = value
-  const done = checked(Config, 'config.json', next)
+  return next as Config
+}
+
+export function setKey(envFile: string, key: string, value: unknown) {
+  if (settingTier(key) === 'never') throw new Error(`${key} cannot be set this way`)
+  const done = checked(Config, 'config.json', withKey(readSettings(envFile).config, key, value))
   const bad = badValue(done)
   if (bad) throw new Error(bad)
   updateConfig(envFile, () => done)

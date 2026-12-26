@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseProfileEdit, parseSettingsPatch } from '../app-settings.ts'
+import { parseProfileEdit, parseSettingsPatch, whyNotSaved } from '../app-settings.ts'
 
 test('the first-run save is one patch with a name, a channel, an optional phone and the notification choice', () => {
   assert.deepEqual(parseSettingsPatch({ name: ' Sam ', channel: 'app', phone: '+15550100123', notifications: true }), { name: 'Sam', channel: 'app', phone: '+15550100123', notifications: true })
@@ -38,4 +38,27 @@ test('a profile edit sets or forgets one known fact, and nothing else', () => {
 test('gmailWatch is a setting the app may change, and only as true or false', () => {
   assert.deepEqual(parseSettingsPatch({ gmailWatch: true }), { gmailWatch: true })
   assert.match(String(parseSettingsPatch({ gmailWatch: 'yes' })), /gmailWatch/)
+})
+
+test('the app may turn voice on, pick a voice and name its computer, and nothing that could smuggle in an ssh option', () => {
+  assert.deepEqual(parseSettingsPatch({ talkOn: false, talkVoice: 'ryan', talkHost: ' me@my-pc ' }), { talkOn: false, talkVoice: 'ryan', talkHost: 'me@my-pc' })
+  assert.deepEqual(parseSettingsPatch({ talkHost: '' }), { talkHost: '' })
+  for (const talkHost of ['-oProxyCommand=x', 'a b', 'a;b', 'host:/x', 4]) assert.match(String(parseSettingsPatch({ talkHost })), /talkHost/, String(talkHost))
+  assert.match(String(parseSettingsPatch({ talkVoice: 'elvis' })), /talkVoice/)
+  assert.deepEqual(parseSettingsPatch({ talkLanguage: 'hi_IN' }), { talkLanguage: 'hi_IN' })
+  assert.deepEqual(parseSettingsPatch({ talkLanguage: '' }), { talkLanguage: '' })
+  assert.match(String(parseSettingsPatch({ talkLanguage: 'Klingon please' })), /talkLanguage/)
+})
+
+test('a value the app cannot save says what is wrong in the words the person sees on the screen', () => {
+  const said: [unknown, string][] = [
+    [{ talkPerHour: 0 }, 'Hourly limit is a whole number from 1 to 5000'],
+    [{ talkHost: 'bad host!' }, 'Voice computer is a name you can ssh to, or empty for none'],
+    [{ kageName: 'Kage Two' }, 'The name is 2 to 21 characters: a lowercase letter first, then lowercase letters, digits or hyphens'],
+    [{ phone: '555' }, 'The phone is a number with a country code, like +15550100123, or empty to forget it'],
+  ]
+  for (const [body, why] of said) assert.equal(whyNotSaved('settings-save', body), why)
+  assert.equal(whyNotSaved('settings-save', { kageName: 'kage' }), undefined)
+  assert.equal(whyNotSaved('settings-save', { token: 'x' }), undefined, 'a key no screen shows gets no friendly name')
+  assert.equal(whyNotSaved('tell', { talkPerHour: 0 }), undefined)
 })

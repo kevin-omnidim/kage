@@ -71,9 +71,10 @@ test('the app keeps one UI for every platform: design/ knows nothing of Kage, an
   const app = files.filter(f => f.startsWith('app/') && /\.tsx?$/.test(f) && !f.endsWith('vite.config.ts'))
   const part = (p: string) => p.startsWith('app/') ? p.split('/')[1]! : p.startsWith('src/core/app-contract') ? 'contract' : 'kage'
   const mayImport: Record<string, string[]> = {
-    design: ['design'],
-    screens: ['design', 'screens', 'hub-client', 'host', 'contract'],
-    'hub-client': ['hub-client', 'contract'],
+    design: ['design', 'text'],
+    screens: ['design', 'screens', 'hub-client', 'host', 'text', 'contract'],
+    'hub-client': ['hub-client', 'text', 'contract'],
+    text: ['text'],
     host: ['host'],
   }
   const platform = /\b(Notification|EventSource|fetch|localStorage|navigator\.(clipboard|setAppBadge|serviceWorker))\b|__TAURI/
@@ -88,7 +89,7 @@ test('the app keeps one UI for every platform: design/ knows nothing of Kage, an
       ...(own in reachesOut && reachesOut[own]!.test(code(f)) ? [`${f} reaches outside its job`] : []),
     ]
   })
-  assert.deepEqual(breaks, [], 'screens go through hub-client/ for data and host/ for the platform, and design/ imports only design/')
+  assert.deepEqual(breaks, [], 'screens go through hub-client/ for data and host/ for the platform, and design/ imports only design/ and the plain functions in text/')
 })
 
 test(`a source file is ${MAX_LINES} lines or fewer, imports aside, and a long one never grows`, () => {
@@ -126,12 +127,12 @@ test('an export is used outside its file: by another source file, or by its own 
 const SLASHED = /^\s*(\/\/|\/\*|\*\s|\*$)|  \/\/ /
 const HASHED = /^\s*#(?!!)|\s{2,}#\s/
 const COMMENTS: Record<string, RegExp | 'prose'> = {
-  ts: SLASHED, js: SLASHED, mjs: SLASHED, swift: SLASHED, rs: SLASHED,
+  ts: SLASHED, js: SLASHED, mjs: SLASHED, swift: SLASHED, rs: SLASHED, m: SLASHED,
   tsx: /^\s*(\/\/|\/\*|\*\s|\*$|\{\/\*)|  \/\/ |\{\/\*/, css: /\/\*/,
   sh: HASHED, yml: HASHED, yaml: HASHED, py: HASHED, toml: HASHED, gitignore: HASHED,
   html: /<!--|^\s*(\/\/|\/\*)|  \/\/ /,
   json: /^\s*(\/\/|\/\*)/, svg: /<!--/,
-  md: 'prose', txt: 'prose', plist: 'prose', png: 'prose', jpg: 'prose', tiff: 'prose', woff2: 'prose', 'node-version': 'prose', lock: 'prose',
+  md: 'prose', txt: 'prose', plist: 'prose', png: 'prose', jpg: 'prose', mp3: 'prose', tiff: 'prose', woff2: 'prose', 'node-version': 'prose', lock: 'prose',
 }
 const syntaxOf = (f: string, firstLine: string) => {
   const name = f.split('/').pop()!

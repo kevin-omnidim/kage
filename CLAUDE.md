@@ -24,6 +24,8 @@ Each step ends with a check. Go to the next step only when the check passes.
    3. It opens Slack with the app filled in and lists the clicks: **Next** and **Create**, an app-level token with the scope `connections:write`, then **Install App > Install to Workspace > Allow**. If Slack says the app needs approval, a workspace admin approves it once.
    4. They paste the three tokens into one hidden prompt, in any order. Kage then starts and waits for Slack.
 
+   If the person does not want Slack now, they press `s` at step 3. The window then ends with `I am running`, and they talk to Kage with `kage app`. Skip step 4 below.
+
    Check: ask the person to tell you when the window ends with `Connected to Slack. Tag @<name> in any thread to try it.` If it stops on an error, the line names the fix.
 
 3. Prove it works.
@@ -32,7 +34,7 @@ Each step ends with a check. Go to the next step only when the check passes.
    ```
    Check: the last line is `All good`. Every `FAIL` line names its fix. Do that fix, then run the doctor again. On Linux, if `loginctl show-user "$USER" -p Linger` prints `Linger=no`, ask the person to run `sudo loginctl enable-linger $USER`, so Kage also starts at boot with no login.
 
-4. Tell the person to tag `@<name>` in any Slack thread. They get 🥷 when Kage picks the task up, then 🗡️ for a quick answer, 📜 when Kage waits on their reply, and ⚔️ when the task is done. A message that needed nothing, such as a thanks inside a thread, ends with 👍 in place of the 🥷. Each thread runs in its own Claude Code session.
+4. Tell the person to tag `@<name>` in any Slack thread. They get 🥷 when Kage picks the task up, then 🗡️ for a quick answer, 📜 when Kage waits on their reply, and ⚔️ when the task is done. A message that needed nothing, such as a thanks inside a thread, ends with 👍 in place of the 🥷. A turn that ends while its background work still runs (a test run, a CI watch) keeps the 🥷: the 👍 waits until that work ends and the turn it wakes has still posted nothing. Each thread runs in its own Claude Code session.
 
 ## Run it
 

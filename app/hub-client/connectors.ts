@@ -3,11 +3,11 @@ import { getJson } from './fetch.ts';
 import { sourceOf } from './sidebar.ts';
 import { writeTo } from './write.ts';
 
-export type ConnectorState = 'trouble' | 'off' | 'unset' | 'on';
-export type Can = 'connect' | 'link' | 'disconnect';
-export type ConnectorView = { name: string; title: string; state: ConnectorState; failed: number; heard?: number; problem?: string; can?: Can; step?: string; keys?: { key: string; label: string }[] };
+export type ConnectorState = 'trouble' | 'waiting' | 'off' | 'unset' | 'on';
+export type Can = 'connect' | 'link' | 'disconnect' | 'install';
+export type ConnectorView = { name: string; title: string; state: ConnectorState; failed: number; heard?: number; problem?: string; can?: Can; step?: string; keys?: { key: string; label: string }[]; create?: string };
 
-const ORDER: ConnectorState[] = ['trouble', 'off', 'unset', 'on'];
+const ORDER: ConnectorState[] = ['trouble', 'waiting', 'off', 'unset', 'on'];
 const SAME: Record<string, string> = { meetings: 'meeting' };
 const TITLES: Record<string, string> = { browser: 'Chrome', voice: 'Voice calls', mac: 'Screen', screen: 'Screen' };
 
@@ -25,7 +25,8 @@ function viewOf(name: string, setup: Record<string, unknown> | undefined, health
   const heard = str(health?.lastHeardAt) ? Date.parse(String(health?.lastHeardAt)) : NaN;
   const lastFailure = str(health?.lastFailure) ? String(health?.lastFailure) : undefined;
   const hubTrouble = setup?.state === 'trouble' && str(setup.reason) ? String(setup.reason) : undefined;
-  const set = hubTrouble ? 'trouble' : setup?.state === 'unset' ? 'unset' : setup?.state === 'off' || health?.on === false ? 'off' : 'on';
+  const stopped = health?.on === false && !failed;
+  const set = hubTrouble ? 'trouble' : setup?.state === 'waiting' ? 'waiting' : setup?.state === 'unset' ? 'unset' : setup?.state === 'off' || stopped ? 'off' : 'on';
   const down = health?.bridgeDown === true;
   const state: ConnectorState = set === 'on' && (down || failed > 0) ? 'trouble' : set;
   const problem = state !== 'trouble' ? undefined : hubTrouble ?? lastFailure ?? (down ? 'Its bridge is not answering' : undefined);
@@ -33,7 +34,8 @@ function viewOf(name: string, setup: Record<string, unknown> | undefined, health
     name, title: TITLES[name] ?? sourceOf(name), state, failed,
     ...(!Number.isNaN(heard) && { heard }),
     ...(problem && { problem }),
-    ...(setup?.can === 'connect' || setup?.can === 'link' || setup?.can === 'disconnect' ? { can: setup.can } : {}),
+    ...(setup?.can === 'connect' || setup?.can === 'link' || setup?.can === 'disconnect' || setup?.can === 'install' ? { can: setup.can } : {}),
+    ...(typeof setup?.create === 'string' && setup.create.startsWith('https://') && { create: setup.create }),
     ...(typeof setup?.step === 'string' && setup.step.trim() ? { step: setup.step } : {}),
     ...(keyFieldsOf(setup?.keys) ? { keys: keyFieldsOf(setup?.keys)! } : {}),
   };
@@ -60,11 +62,11 @@ const GOOGLE_SOON = "Coming soon. Gmail and Calendar arrive with Kage's own Goog
 
 export type RowEnd = { button: { label: string; action: Can } } | { word: string };
 
-const WORDS: Record<ConnectorState, string> = { trouble: 'Having trouble', off: 'Off', unset: 'Coming soon', on: 'On' };
+const WORDS: Record<ConnectorState, string> = { trouble: 'Having trouble', waiting: 'Not live yet', off: 'Off', unset: 'Not set up', on: 'On' };
 
 export function rowEnd(c: Pick<ConnectorView, 'name' | 'state' | 'can' | 'keys'>): RowEnd {
-  if (c.can) return { button: { label: c.can === 'link' ? 'Link again' : c.can === 'disconnect' ? 'Disconnect' : connectLabel(c.name), action: c.can } };
-  if (c.keys?.length) return { word: 'Paste below' };
+  if (c.can) return { button: { label: c.can === 'link' && c.state !== 'unset' ? 'Link again' : c.can === 'disconnect' ? 'Disconnect' : c.can === 'install' ? 'Install on GitHub' : connectLabel(c.name), action: c.can } };
+  if (c.keys?.length) return { word: 'Not set up' };
   return { word: stateWord(c.name, c.state, WORDS[c.state]) };
 }
 
@@ -79,11 +81,11 @@ export async function connectConnector(connector: string): Promise<{ ok: true; u
 }
 
 const REACH: Record<string, { on: string; off: string }> = {
-  slack: { on: 'Messages arrive. kage answers in the same thread.', off: 'Messages do not arrive yet. kage will answer in the same thread.' },
-  whatsapp: { on: 'Messages arrive. kage answers in the same chat.', off: 'Messages do not arrive yet. kage will answer in the same chat.' },
-  voice: { on: 'Calls arrive. kage answers out loud.', off: 'Calls do not arrive. kage would answer out loud.' },
-  sms: { on: 'Messages arrive. kage answers by text.', off: 'Messages do not arrive yet. kage will answer by text.' },
-  siri: { on: 'Requests arrive. kage answers in Siri.', off: 'Requests do not arrive yet. kage will answer in Siri.' },
+  slack: { on: 'Messages arrive. Kage answers in the same thread.', off: 'Messages do not arrive yet. Kage will answer in the same thread.' },
+  whatsapp: { on: 'Messages arrive. Kage answers in the same chat.', off: 'Messages do not arrive yet. Kage will answer in the same chat.' },
+  voice: { on: 'Calls arrive. Kage answers out loud.', off: 'Calls do not arrive. Kage would answer out loud.' },
+  sms: { on: 'Messages arrive. Kage answers by text.', off: 'Messages do not arrive yet. Kage will answer by text.' },
+  siri: { on: 'Requests arrive. Kage answers in Siri.', off: 'Requests do not arrive yet. Kage will answer in Siri.' },
 };
 
 const USES: Record<string, string> = {
@@ -92,11 +94,13 @@ const USES: Record<string, string> = {
   browser: 'Reads the pages you allow. Every click needs your yes.',
   mac: 'Records your screen when you ask.',
   screen: 'Records your screen when you ask.',
+  jev: 'Checks if posts from agents you listed need a reply.',
+  meeting: 'Writes notes from your meeting transcripts.',
 };
 
 const GROUPS: { title: string; names: string[] }[] = [
-  { title: 'Where people reach kage', names: Object.keys(REACH) },
-  { title: 'What kage can use', names: ['google', 'github', 'browser', 'mac', 'screen'] },
+  { title: 'Where people reach Kage', names: Object.keys(REACH) },
+  { title: 'What Kage can use', names: ['google', 'github', 'browser', 'mac', 'screen'] },
 ];
 
 const ON_WORDS: Record<string, string> = { google: 'Signed in', github: 'Signed in', browser: 'Allowed', mac: 'Allowed', screen: 'Allowed' };
@@ -104,7 +108,7 @@ const ON_WORDS: Record<string, string> = { google: 'Signed in', github: 'Signed 
 export const stateWord = (name: string, state: ConnectorState, said: string) => (name === 'google' && (state === 'off' || state === 'unset') ? 'Coming soon' : state === 'on' && Object.hasOwn(ON_WORDS, name) ? ON_WORDS[name]! : said);
 
 export function connectorNote(name: string, state: ConnectorState): string | undefined {
-  if (name === 'google' && state !== 'on') return GOOGLE_SOON;
+  if (name === 'google' && state !== 'on' && state !== 'waiting') return GOOGLE_SOON;
   if (Object.hasOwn(REACH, name)) return REACH[name]![state === 'on' ? 'on' : 'off'];
   return Object.hasOwn(USES, name) ? USES[name] : undefined;
 }
@@ -116,11 +120,9 @@ export function connectorSections(list: ConnectorView[]): { title: string; rows:
   return sections.filter(s => s.rows.length);
 }
 
-export async function saveConnectorKey(connector: string, key: string, value: string): Promise<{ ok: true; text: string } | { ok: false; why: string }> {
-  const got = await writeTo('/api/act/connector-key', { connector, key, value });
-  if (!got.ok) return got;
-  const text = isObject(got.body) && str(got.body.text) ? got.body.text : 'Saved.';
-  return { ok: true, text };
+export function connectorCount(list: ConnectorView[]) {
+  const shown = connectorSections(list).flatMap(s => s.rows);
+  return { on: shown.filter(c => c.state === 'on').length, all: shown.length };
 }
 
 const NEED_LABELS: Record<string, string> = {
@@ -134,7 +136,6 @@ const NEED_LABELS: Record<string, string> = {
   'connectors.email.queue': 'the mail queue address',
   'connectors.email.ownerEmail': 'your own email address',
 };
-const DISPLAY: Record<string, string> = { sms: 'SMS', github: 'GitHub', browser: 'Chrome' };
 
 const needLabel = (key: string) => NEED_LABELS[key] ?? (key.split('.').at(-1) ?? key).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
@@ -142,15 +143,24 @@ function wordsOnly(text: string): string {
   return text.replace(/\s*(run )?kage (connector|tunnel|doctor|setup)[^\n]*/gi, '').replace(/\s+/g, ' ').replace(/[\s:]+$/, '').trim();
 }
 
+const FIRST_STEPS: Record<string, string> = {
+  slack: 'Create a Slack app, then paste what it gives you.',
+  whatsapp: 'Needs Docker, and cannot be set up from the app yet.',
+  voice: 'Lets a phone agent talk to Kage. Make a token, then paste it into your agent.',
+  siri: 'Lets you ask Kage from Siri. Make a token, then add it to your Shortcut.',
+  meeting: 'Lets a note taker send its notes. Make a token, then paste it there.',
+};
+
 export function guidanceOf(c: Pick<ConnectorView, 'name' | 'state' | 'step' | 'problem'>): string | undefined {
   if (c.problem) return wordsOnly(c.problem);
+  if (c.state === 'unset' && Object.hasOwn(FIRST_STEPS, c.name)) return FIRST_STEPS[c.name];
   const step = c.step?.trim();
   if (!step) return undefined;
   const needs = /^needs (.+): run kage connector on \w+ in a terminal to be asked/.exec(step);
   if (needs) {
     const labels = needs[1]!.split(/, | and /).map(s => needLabel(s.trim()));
     const list = labels.length > 1 ? `${labels.slice(0, -1).join(', ')}, and ${labels.at(-1)}` : labels[0];
-    return `Needs ${list}. Setup walks you through ${labels.length > 1 ? 'each one' : 'it'}, then Kage turns ${DISPLAY[c.name] ?? sourceOf(c.name)} on.`;
+    return `Needs ${list}.`;
   }
   if (/^run kage connector on \w+ to turn it back on$/.test(step)) return 'It is off. Turn it back on when you are ready.';
   if (step === 'run kage connector on github') return 'Create the GitHub app once. Kage opens GitHub for you and saves its keys itself.';
@@ -162,3 +172,11 @@ export async function disconnectConnector(connector: string): Promise<{ ok: true
   const got = await writeTo('/api/act/disconnect', { connector });
   return got.ok ? { ok: true } : got;
 }
+
+const LOSES: Record<string, string> = {
+  github: 'Kage deletes the keys of its GitHub app, so tags on GitHub stop reaching it. To connect again you set up a new app. The old app stays on GitHub until you delete it there.',
+  google: 'Kage forgets this sign-in, so it can no longer read your mail or calendar, and work that reads them stops. The grant stays in your Google account until you remove it at myaccount.google.com/permissions.',
+  browser: 'Kage forgets this pairing, so it can no longer use your Chrome. The extension stays in Chrome until you remove it there.',
+};
+
+export const disconnectAsk = (c: Pick<ConnectorView, 'name' | 'title'>) => ({ title: `Disconnect ${c.title}?`, lose: LOSES[c.name] ?? `Work that uses ${c.title} stops until you connect it again.` });

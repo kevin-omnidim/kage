@@ -69,6 +69,12 @@ export function placeFor(placeOf: (key: string) => string | undefined, key: stri
   return placeOf(key) ?? (m[1] || m[3] ? `${placeOf(m[2]!) ?? key}${m[3] ? ' (side)' : ''}` : key)
 }
 
+const APP_HOME = /^kage:app\/([a-z][a-z0-9-]{0,40})$/
+export const addressOf = (c: Conversation) => c.connector === 'mac' ? { channel: 'mac', thread_ts: c.chat } : { channel: c.chat, thread_ts: c.thread ?? '' }
+
+export const appHomeLink = (name: string) => `kage:app/${name}`
+export const appHomeKey = (link: string) => { const name = APP_HOME.exec(link.trim())?.[1]; return name && `mac:kagelet-${name}` }
+
 export function slackLinkKey(link: string): string | undefined {
   const url = URL.parse(link.trim())
   const m = url?.hostname.endsWith('.slack.com') ? /^\/archives\/([A-Z0-9]+)\/p(\d+)(\d{6})$/.exec(url.pathname) : null
@@ -90,3 +96,9 @@ export function matchThreads<R extends ThreadRow>(rows: R[], arg: string): R[] {
 }
 
 export const filesFolderName = (channel: string, thread_ts: string) => `${channel}_${thread_ts}`.replace(/[^\w.-]/g, '_')
+
+export function ownFolders(key: string): string[] {
+  const base = key.split('#')[0]!, c = parseSessionKey(base)?.conversation
+  if (!c || !isOffSlack(c.connector)) return [base.replace(/[^\w.-]/g, '_')]
+  return [filesFolderName(c.connector, base), filesFolderName(c.connector, c.chat)]
+}

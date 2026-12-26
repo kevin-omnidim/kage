@@ -7,14 +7,14 @@ A model poll costs a full run each tick, even when nothing changed. Pick the che
 
 ## Pick how the job wakes
 
-1. If the job waits on posts in a Slack channel, call schedule with on_channel: the channel id, match (a regex, optional) and bots=true if bot posts count. A post wakes the job at once, and nothing polls.
+1. If the job waits on posts in a Slack channel, call schedule with on_channel: the channel id, match (a regex, optional) and bots=true if bot posts count. A post wakes the job at once, and nothing polls. If the wake also needs a read from prod or logs that an untrusted run cannot reach, pass probe with that read-only command too: the hub runs it once per wake and quotes its output under the posts.
 2. If something outside can call a URL when it happens (an alert, a deploy, a form), call schedule with hook=true. The result holds the URL and its secret once: give both to the asker in the thread and never post the secret anywhere else.
 3. If the job reads one fixed command (a script, a query, a status call), call schedule with a cron and probe set to that command. The command runs with no model, and you wake only when its output changes.
 4. If the owner says to keep watching or keep working on something that has a number to move, such as open P1s, it is a goal, not a watch: make a kagelet with an objective (kagelets skill), so every run sees the number and works toward it. A watch is for an event to catch, such as a deploy that finishes.
 5. Before you save any recurring job for the owner, interview them as the kagelets skill says, and write the answers into the job. Give a job that is not a kagelet its objective on schedule: objective (the result, not the step), measure and target. If nobody named one, say the one you picked in one line in the thread and set it without waiting, because a wrong goal costs one line and a missing one leaves every run blind to whether the job works.
 6. If the job needs judgment on every run (read a page, weigh a trend), it is work, not a watch. On the owner's task, make it a kagelet (kagelets skill), so it gets its own memory and a manager. On a teammate's task, use a plain schedule, which runs as a model poll in its own job lane.
 7. If you are unsure between 3 and 6, take 3 and add ignore lines. A probe that wakes too often costs little. A poll costs a run every tick.
-8. Give every recurring job an end with until: the last day it runs. A run can never remove its own job, so a stop written in the prompt never stops it. Turn a vague stop into a day (for a release watch, a few days past the release it waits for) and say the day back. Use never only when the person asked for no end.
+8. Give every recurring job an end with until: the last day it runs. A run can never remove its own job, so a stop written in the prompt never stops it. Turn a vague stop into a day (for a release watch, a few days past the release it waits for) and say the day back. Use never only when the person asked for no end. If a script can tell that the work is finished (every send done, the release out), have it print a JSON object as its last line, with `wake` (false, or true with a `context` object for one last run first) and a `done` text that gives the reason. The hub then posts the reason and removes the job.
 
 ## Prove it before you move a live job
 
@@ -40,7 +40,7 @@ To move a live job, make the cheaper job a twin: `schedule` with `shadow_of` set
 
 ## Tune only from a person's task
 
-1. A run the job woke (its clock, its probe, a post or a webhook) read outside text, so it may never change or remove its own job. Put the change you suggest in your report instead.
+1. A run the job woke (its clock, its probe, a post or a webhook) read outside text, so it may never change or remove its own job. Put the change you suggest in your report instead. When you ask the owner whether to stop a job, pass its id as `stops_job`: with no answer in three days, Kage pauses it and tells them how to bring it back.
 2. On the owner's task, or a teammate's task with the owner's yes, call tune_job with one more ignore regex that matches the noisy lines and nothing else. A wide regex can hide a real change.
 3. Read the job back after the change and say what it now ignores.
 4. When a job wakes you with real changes, leave it alone. The wake is the point.

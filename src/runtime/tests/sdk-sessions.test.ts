@@ -20,9 +20,11 @@ import { kageletRoutes } from '../kagelets/routes.ts'
 import { kageletFile } from '../../core/kagelets/kagelet.ts'
 import { scheduler } from '../scheduler.ts'
 import { parseSessionKey } from '../../core/conversations.ts'
-import { sdkSessions } from '../sdk-sessions.ts'
+import type { OwnerLimits } from '../owner-limits.ts'
+import { ownFactSessions } from '../own-fact-sessions.ts'
+import { sdkSessions, type Lean } from '../sdk-sessions.ts'
 import { limitPause } from '../limit-pause.ts'
-import { openStore } from '../store.ts'
+import { openStore, type Store } from '../store.ts'
 import { fakeSdk } from './fake-sdk.ts'
 import { deferredApprovals, liveApprovals } from '../deferred-approvals.ts'
 
@@ -31,7 +33,7 @@ const tick = (ms = 5) => new Promise(r => setTimeout(r, ms))
 const ID = '11111111-1111-4111-8111-111111111111'
 const signal = () => new AbortController().signal
 
-function setup(o: { profile?: true; saved?: Record<string, string>; transcript?: boolean; silent?: boolean; dmFails?: boolean; grants?: Record<string, string[]>; allows?: Record<string, string[]>; review?: boolean | { release: boolean; said?: 'run' | 'hold' }; holdDays?: number; onReview?: () => void; manager?: boolean; budgets?: Record<string, number>; models?: Record<string, string>; trusted?: string[]; deferred?: boolean; browser?: boolean; restartMs?: number; sandbox?: boolean | 'teammates'; onResult?: (key: string, total: number, resumed: boolean, tokens?: Tokens) => void; lean?: { model?: string; effort?: string; mcp: Record<string, unknown>; permissions?: Record<string, unknown> }; onMcp?: (q: unknown) => void; onRun?: (e: RunnerEvent) => void; startFails?: string; trustedPeople?: { ids: string[] }; ownerMemory?: string; commandOutput?: number; compactTokens?: number; bot?: { key: string; prompt: (id: string) => string; memory: string; answer: (key: string, tasks: Task[], text: string) => void } } = {}) {
+function setup(o: { limits?: () => OwnerLimits; profile?: true; store?: Store; onDisk?: Set<string>; ownFacts?: () => boolean; leanFor?: (ownFacts?: boolean) => Lean | undefined; saved?: Record<string, string>; transcript?: boolean; silent?: boolean; dmFails?: boolean; grants?: Record<string, string[]>; ownFactsOnly?: string[]; allows?: Record<string, string[]>; review?: boolean | { release: boolean; said?: 'run' | 'hold' }; holdDays?: number; onReview?: () => void; manager?: boolean; schedules?: boolean; budgets?: Record<string, number>; models?: Record<string, string>; trusted?: string[]; deferred?: boolean; browser?: boolean; restartMs?: number; sandbox?: boolean | 'teammates'; onResult?: (key: string, total: number, resumed: boolean, tokens?: Tokens) => void; lean?: { model?: string; effort?: string; mcp: Record<string, unknown>; permissions?: Record<string, unknown> }; onMcp?: (q: unknown) => void; onRun?: (e: RunnerEvent) => void; startFails?: string; interruptFails?: true; trustedPeople?: { ids: string[] }; ownerMemory?: string; commandOutput?: number; compactTokens?: number; bot?: { key: string; prompt: (id: string) => string; memory: string; answer: (key: string, tasks: Task[], text: string) => void } } = {}) {
   const sdk = fakeSdk(o)
   const answers: string[] = []
   const dropped: string[] = []
@@ -42,8 +44,13 @@ function setup(o: { profile?: true; saved?: Record<string, string>; transcript?:
   const drops: [string, string[], string][] = []
   const turns: [string, string[], object | undefined, true | undefined][] = []
   const tools: [string, string, string | undefined][] = []
+  const ended: string[][] = []
+  const lost: [string, (string | undefined)[]][] = []
+  const cuts: [string[], string, string | undefined][] = []
+  const backs: string[] = []
+  const silent: (string | undefined)[] = [], noReply: ([string[], string] | undefined)[] = []
   const posts: string[] = []
-  const steps: string[] = []
+  const steps: string[] = [], replies: [string, string[]][] = []
   const slack = {
     chat: { postMessage: async (a: { channel: string; text: string }) => {
       if (o.dmFails) throw new Error('slack down')
@@ -58,18 +65,19 @@ function setup(o: { profile?: true; saved?: Record<string, string>; transcript?:
   const servers: Parameters<typeof createSdkMcpServer>[0][] = []
   const call = (name: string, args: object) => (servers.at(-1)!.tools!.find(x => x.name === name)!.handler as any)(args, {})
   let d!: Dispatcher<ToSession>
+  const ownFactsOnly = (key: string) => (o.ownFactsOnly?.includes(key) ?? false) && (o.ownFacts?.() ?? true), kept = ownFactSessions(o.store ?? openStore(':memory:'), ownFactsOnly)
   const s = sdkSessions({
     ...o.bot && { promptOf: (k: string, id: string) => k === o.bot!.key ? o.bot!.prompt(id) : undefined, memoryOf: (k: string) => k === o.bot!.key ? o.bot!.memory : undefined, onAnswer: o.bot.answer },
     sdk: { query: sdk.query as any, createSdkMcpServer: (c => { servers.push(c); return createSdkMcpServer(c) }) as typeof createSdkMcpServer, tool },
     hub: () => d,
-    tools: (_key, send, approve, turn) => sessionTools({ ...o.profile && { profile: { block: () => 'PROFILE-BLOCK', set: () => {}, forget: () => {} } }, title: 'Kage', owner: () => 'UOWNER', bot: slack as never, user: slack as never, botDm: () => 'DBOT', dir, ledgers: openLedgers(dir), send, memory: { own: '/own', owner: '/owner' }, approve, turn, ...o.browser && { browser: { call: async () => [], block: [] } },
+    tools: (_key, send, approve, turn) => sessionTools({ ...o.profile && { profile: { block: () => 'PROFILE-BLOCK', set: () => {}, forget: () => {} } }, title: 'Kage', owner: () => 'UOWNER', bot: slack as never, user: slack as never, botDm: () => 'DBOT', dir, ledgers: openLedgers(dir), send, memory: { own: '/own', owner: '/owner' }, approve, turn, ...o.browser && { browser: { call: async () => [], block: [] } }, ...o.schedules && { schedules: { add: () => {}, remove: () => {}, list: () => [] } },
       ...o.manager && { kagelets: { list: () => '', manage: async (a, ask) => `yes: ${await ask!({ kagelet: a.name, tools: 'mcp__gmail__send', job: 'Mail the count.' })}` } } }),
-    hasTranscript: () => o.transcript ?? false,
+    hasTranscript: id => o.onDisk?.has(id) ?? o.transcript ?? false,
     ...o.trustedPeople && { trustedNow: (id: string) => o.trustedPeople!.ids.includes(id) },
-    toHub: () => {},
+    toHub: (_key, m, read) => { replies.push([m.text, read.map(t => t.content)]) }, ownerIds: ['UOWNER', 'DBOT'],
     options: { cwd: '/home', settingSources: ['user', 'project', 'local'] },
-    ...o.lean && { lean: () => o.lean },
-    grantOf: key => o.grants?.[key],
+    ...o.lean && { lean: () => o.lean }, ...o.leanFor && { lean: o.leanFor },
+    grantOf: key => o.grants?.[key], ownFactsOnly, ownFactSessions: kept, ownerLimits: o.limits ?? (() => ({ folder: {}, all: {} })),
     allowOf: key => o.allows?.[key] ?? [],
     ...o.review !== undefined && { reviewHeld: async () => { o.onReview?.(); return typeof o.review === 'boolean' ? { release: o.review, said: o.review ? 'run' as const : 'hold' as const } : o.review! } },
     ownerMemory: o.ownerMemory ?? '/owner', ownMemory: '/own-memory',
@@ -89,18 +97,21 @@ function setup(o: { profile?: true; saved?: Record<string, string>; transcript?:
     onDropped: (key, turn, reason) => { drops.push([key, turn.map(t => t.content), reason]) },
     onCheckAnswer: (key, id, at) => answers.push([key, id, at].join(' ')),
     onTurn: (key, tasks, limit, done) => { turns.push([key, tasks.map(t => t.content), limit, done]) },
+    onEnded: (tasks, unsaid, unreplied, dropped) => { ended.push(tasks.map(t => t.content)); silent.push(unsaid); noReply.push(unreplied && [unreplied.tasks.map(t => t.content), unreplied.wrote]); backs.push(...(dropped ?? []).map(t => t.handover!.back!)) },
+    onLost: (key, tasks) => { lost.push([key, tasks.map(t => t.job)]) },
+    onCut: (tasks, why, cause) => { cuts.push([tasks.map(t => t.content), why, cause]) },
     onTool: (key, tool, refused) => { tools.push([key, tool, refused]) },
     steps: { started: (key, id, command, who) => { steps.push(`start ${key} ${id} ${who} ${command}`) }, ended: (key, id) => { steps.push(`end ${key} ${id ?? 'all'}`) } },
   })
   let n = 0
-  d = new Dispatcher<ToSession>(s.runner, { max: 2, idleMs: 60_000, connectMs: 60_000, evictMs: 1, newId: () => ID.slice(0, -1) + n++, ...o.saved && { saved: o.saved } })
+  d = new Dispatcher<ToSession>(s.runner, { max: 2, idleMs: 60_000, connectMs: 60_000, evictMs: 1, newId: () => ID.slice(0, -1) + n++, stale: kept.stale, onHeld: kept.held, ...o.saved && { saved: o.saved } })
   const task = (o: { fromOwner?: boolean; place?: string; content?: string; channel?: string } = {}): Task => ({
     type: 'task', content: o.content ?? 'Task from Sam: hi', fromOwner: o.fromOwner ?? true,
     meta: { channel: o.channel ?? 'C1', thread_ts: '5.5', place: o.place ?? '#general', permalink: 'https://x/p' },
     origin: { channel: o.channel ?? 'C1', ts: '5.5' },
   })
   const idOf = (text: string) => cardAt(openLedgers(dir).text('posted'), 'DBOT', `9.${posts.lastIndexOf(text) + 1}`)!
-  return { answers, sdk, posts, d, s, task, idOf, approvals, live, results, tokens, blocks, drops, turns, call, servers, tools, keysDropped, steps }
+  return { backs, answers, sdk, posts, d, s, task, idOf, approvals, live, results, tokens, blocks, drops, turns, ended, cuts, lost, silent, noReply, call, servers, tools, keysDropped, steps, replies }
 }
 
 async function kageTools(run: { options: any }) {
@@ -207,6 +218,7 @@ describe('Kage sessions on the Agent SDK', () => {
     t.sdk.runs[1]!.emit({ type: 'result', total_cost_usd: 2 })
     await tick()
     assert.deepEqual(t.turns.map(x => [x[1], x[3]]), [[['Task from Sam: one'], true], [['Task from the owner: two'], true], [['Task from Sam: three'], true]])
+    assert.deepEqual(t.ended.slice(0, 3), t.turns.slice(0, 3).map(x => x[1]))
     t.s.runner.stop('C1:5.5')
     assert.deepEqual(t.turns.at(-1)![1], ['Task from Sam: four'])
   })
@@ -255,6 +267,43 @@ describe('Kage sessions on the Agent SDK', () => {
     await own.sdk.runs[0]!.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: "ssh prod 'uptime'" } }, 'tu9', { signal: signal() })
     assert.deepEqual(own.steps.filter(x => x.startsWith('start')), [])
     t.s.runner.stop('C1:5.5'); own.s.runner.stop('C2:5.5')
+  })
+  const inBackground = (...tasks: object[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: [...tasks, { task_id: 'w1', task_type: 'monitor', description: 'watch', ambient: true }] })
+  const leavesTestsRunning = async (t: ReturnType<typeof setup>) => {
+    t.d.task('C1:5.5', t.task({ content: 'Task from Sam: merge it' }), 0)
+    await tick()
+    const run = t.sdk.runs[0]!
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    run.emit(inBackground({ task_id: 'b1', task_type: 'local_bash', description: 'npm test' }))
+    run.emit({ type: 'result', total_cost_usd: 1 })
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+    await tick()
+    return run
+  }
+  test('a task whose turn left a command running has not ended until the turn that command wakes has', async () => {
+    const t = setup(), run = await leavesTestsRunning(t)
+    assert.deepEqual([t.turns.map(x => [x[1], x[3]]), t.ended], [[[['Task from Sam: merge it'], true]], []])
+    run.emit(inBackground())
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    run.emit({ type: 'result', total_cost_usd: 2 })
+    run.emit({ type: 'result', total_cost_usd: 3 })
+    await tick()
+    assert.deepEqual(t.ended, [['Task from Sam: merge it']])
+    t.s.runner.stop('C1:5.5')
+    assert.equal(t.ended.length, 1)
+  })
+  test('a session closed while a command still runs cuts the task that waits for it, never ends it', async () => {
+    const t = setup()
+    await leavesTestsRunning(t)
+    t.s.runner.stop('C1:5.5')
+    assert.deepEqual([t.ended, t.cuts], [[], [[['Task from Sam: merge it'], 'left', undefined]]])
+  })
+  test('a session whose process dies while a command still runs cuts the task that waits for it, never ends it', async () => {
+    const t = setup(), run = await leavesTestsRunning(t)
+    run.end()
+    await tick()
+    assert.deepEqual([t.ended, t.cuts], [[], [[['Task from Sam: merge it'], 'left', undefined]]])
+    t.s.runner.stop('C1:5.5')
   })
   test('a task sent between a turn\'s result and its idle state ends as done at the result of the turn the CLI started it in', async () => {
     const t = setup()
@@ -318,6 +367,22 @@ describe('Kage sessions on the Agent SDK', () => {
     await tick()
     assert.deepEqual(t.turns.map(x => [x[1], x[3]]), [[['Task from Sam: one'], true], [['Task from Sam: two'], true]])
     t.s.runner.stop('C1:5.5')
+  })
+  test('a reply to an outside chat goes to the hub with the tasks Claude has read, not with one still in the queue', async () => {
+    const t = setup(), key = 'wa:15550000002@c.us', reply = { channel: 'whatsapp', thread_ts: '15550000002@c.us', text: 'friday works' }
+    const tag = (content: string) => { const x = t.task({ content, channel: 'whatsapp' }); x.meta.thread_ts = '15550000002@c.us'; return x }
+    t.d.task(key, tag('one'), 0)
+    await tick()
+    const run = t.sdk.runs[0]!
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    t.d.task(key, tag('two'), 1)
+    await tick()
+    await t.call('reply', reply)
+    run.emit({ type: 'command_lifecycle', command_uuid: run.uuids[1], state: 'completed' })
+    await tick()
+    await t.call('reply', reply)
+    assert.deepEqual(t.replies, [['friday works', ['one']], ['friday works', ['one', 'two']]])
+    t.s.runner.stop(key)
   })
   test("the owner's message sent between a teammate turn's result and idle waits for idle, then runs with the owner's tools (#644)", async () => {
     const t = setup({ browser: true, transcript: true, restartMs: 60_000 })
@@ -763,6 +828,19 @@ describe('Kage sessions on the Agent SDK', () => {
     assert.deepEqual(t.turns.map(x => [x[1], x[3]]), [[['Task from Sam: one'], true], [['Task from Sam: handoff'], undefined]])
     t.s.runner.stop('C1:5.5')
   })
+  test("work handed to a kagelet that arrives during the reopen goes back to wait, and is not also run (#317)", async () => {
+    const t = setup({ browser: true, transcript: true })
+    t.d.task('C1:5.5', t.task({ fromOwner: false, content: 'Task from Sam: one' }), 0)
+    await tick()
+    t.sdk.runs[0]!.emit({ type: 'result' })
+    await tick()
+    t.d.task('C1:5.5', t.task({ content: 'Task from the owner: two' }), 1)
+    t.d.task('C1:5.5', { ...t.task({ fromOwner: false, content: 'Task from Sam: handoff' }), handover: { id: 'h', name: 'n' } } as Task, 2)
+    await tick(30)
+    assert.deepEqual(said(t.sdk.runs[1]!), ['owner: two'])
+    assert.deepEqual(t.turns.map(x => [x[1], x[3]]), [[['Task from Sam: one'], true], [['Task from Sam: handoff'], undefined]])
+    t.s.runner.stop('C1:5.5')
+  })
   test("an idle event sent before Claude read the last message does not reopen the session, and a reopened session is busy with what it carries (#317)", async () => {
     const t = setup({ browser: true, transcript: true })
     const state = (x: string) => t.sdk.runs.at(-1)!.emit({ type: 'system', subtype: 'session_state_changed', state: x })
@@ -944,6 +1022,42 @@ describe('Kage sessions on the Agent SDK', () => {
     await tick()
     assert.deepEqual(t.turns, [['C1:5.5', ['Task from Sam: hi'], { kind: 'rate_limit' }, undefined]])
   })
+  test('work handed to a kagelet that a dead process never read goes back once, and is not marked done later', async () => {
+    const t = setup({ transcript: true })
+    t.d.task('C1:5.5', t.task({ fromOwner: false, content: 'Task from Sam: one' }), 0)
+    await tick()
+    t.d.task('C1:5.5', { ...t.task({ fromOwner: false, content: 'Task from Sam: handed' }), handover: { id: 'h', name: 'n' } } as Task, 1)
+    t.sdk.runs[0]!.end()
+    await tick(30)
+    t.sdk.runs.at(-1)!.emit({ type: 'result' })
+    await tick()
+    t.sdk.runs.at(-1)!.emit({ type: 'result' })
+    await tick()
+    assert.deepEqual(t.turns.filter(x => x[1].includes('Task from Sam: handed')).map(x => x[3]), [undefined])
+    t.s.runner.stop('C1:5.5')
+  })
+  test('a hand-over result turn that sent nothing names its result, once; a turn that replied does not', async () => {
+    const t = setup()
+    const back = (name: string) => ({ ...t.task({ fromOwner: false, content: `Task from Sam: ${name}` }), scheduled: true, handover: { id: name, name, back: `${name} result` } }) as Task
+    t.d.task('C1:5.5', back('quiet'), 0)
+    await tick()
+    t.sdk.runs[0]!.emit({ type: 'result', subtype: 'success', result: 'noted' })
+    await tick()
+    t.d.task('C1:5.5', back('spoken'), 1)
+    await tick()
+    t.sdk.runs[0]!.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'r1', name: 'mcp__kage__reply', input: {} }] } })
+    t.sdk.runs[0]!.emit({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'r1' }] } })
+    t.sdk.runs[0]!.emit({ type: 'result', subtype: 'success', result: 'done' })
+    await tick()
+    assert.deepEqual(t.backs, ['quiet result'])
+    t.d.task('C1:5.5', back('refused'), 2)
+    await tick()
+    t.sdk.runs[0]!.emit({ type: 'system', subtype: 'model_refusal_no_fallback', original_model: 'opus', api_refusal_category: 'cyber' })
+    t.sdk.runs[0]!.emit({ type: 'result', subtype: 'success', is_error: true })
+    await tick()
+    assert.deepEqual(t.backs, ['quiet result'], 'a refused turn is told again, so its result is not given out here too')
+    t.s.runner.stop('C1:5.5')
+  })
   test('a turn that ends well reports the tasks it read; one sent mid-turn waits for the next turn; a closed session reports the rest', async () => {
     const t = setup()
     t.d.task('C1:5.5', t.task({ content: 'Task from Sam: one' }), 0)
@@ -979,6 +1093,96 @@ describe('Kage sessions on the Agent SDK', () => {
     t.sdk.runs[0]!.emit({ type: 'result', total_cost_usd: 1.25, is_error: true })
     await tick()
     assert.deepEqual(t.results, [['C1:5.5', 1.25, false]])
+  })
+  test('a kagelet that takes handed work starts without the owner\'s instructions, Kage\'s memory and the git details; other threads keep them', async () => {
+    const TAKES = 'C1:5.5#side-kagelet-replies', CLOCK = 'C1:5.5#side-kagelet-news'
+    const startsWithout = async (key: string) => {
+      const t = setup({ grants: { [TAKES]: [], [CLOCK]: [] }, ownFactsOnly: [TAKES] })
+      t.d.task(key, t.task({ fromOwner: key === 'C1:5.5' }), 0)
+      await tick()
+      const env = t.sdk.runs[0]!.options.env
+      t.s.runner.stop(key)
+      return ['CLAUDE_MDS', 'AUTO_MEMORY', 'GIT_INSTRUCTIONS'].map(x => env[`CLAUDE_CODE_DISABLE_${x}`])
+    }
+    assert.deepEqual(await startsWithout(TAKES), ['1', '1', '1'])
+    assert.deepEqual(await startsWithout(CLOCK), Array(3).fill(undefined))
+    assert.deepEqual(await startsWithout('C1:5.5'), Array(3).fill(undefined))
+  })
+  test('a kagelet that starts to take handed work gets one new session, and a restart in the middle of that work resumes the new one', async () => {
+    const LANE = 'C1:5.5#side-kagelet-replies', store = openStore(':memory:'), OLD = `${ID.slice(0, -1)}7`, onDisk = new Set([OLD])
+    let takes = false
+    const hub = (saved: Record<string, string>) => setup({ store, saved, onDisk, grants: { [LANE]: [] }, ownFactsOnly: [LANE], ownFacts: () => takes })
+    const run = async (t: ReturnType<typeof setup>, content: string, at: number) => {
+      t.d.task(LANE, t.task({ fromOwner: false, content }), at)
+      await tick()
+      const { options, said } = t.sdk.runs.at(-1)!
+      onDisk.add(t.d.idOf(LANE)!)
+      return { runs: t.sdk.runs.length, resume: options.resume, said: said.at(-1)!.includes(content) }
+    }
+    const first = hub({ [LANE]: OLD })
+    assert.deepEqual(await run(first, 'Task from Sam: watch', 0), { runs: 1, resume: OLD, said: true })
+    takes = true
+    assert.deepEqual(await run(first, 'Task from Sam: handed', 1), { runs: 2, resume: undefined, said: true })
+    assert.deepEqual(await run(first, 'Task from Sam: more', 2), { runs: 2, resume: undefined, said: true })
+    const fresh = first.d.idOf(LANE)!
+    first.s.runner.stop(LANE)
+    const after = hub(first.d.saved())
+    assert.deepEqual(await run(after, 'Task from Sam: handed', 3), { runs: 1, resume: fresh, said: true })
+    after.s.runner.stop(LANE)
+    assert.throws(() => after.s.runner.start(LANE, OLD), /not started/, 'a caller that skips the check is refused')
+  })
+  test('a kagelet that takes handed work keeps the limits of the settings files that it no longer loads', async () => {
+    const TAKES = 'C1:5.5#side-kagelet-replies', CLOCK = 'C1:5.5#side-kagelet-news', deniedMcpServers = [{ serverName: 'notes' }]
+    const limits = () => ({ folder: { permissions: { deny: ['mcp__folder'], ask: ['mcp__asks'] }, deniedMcpServers }, all: { permissions: { deny: ['mcp__user'] }, disableWorkflows: true } })
+    const starts = async (key: string, leanSessions: boolean, fromOwner = false) => {
+      const t = setup({ limits, leanFor: ownFacts => ownFacts || leanSessions ? { mcp: {} } : undefined, grants: { [TAKES]: [], [CLOCK]: [] }, ownFactsOnly: [TAKES] })
+      t.d.task(key, t.task({ fromOwner }), 0)
+      await tick()
+      const { permissions, deniedMcpServers, disableWorkflows } = t.sdk.runs[0]!.options.settings
+      t.s.runner.stop(key)
+      assert.ok(permissions.deny.some((r: string) => r.includes('secrets.json')), "Kage's own deny rules stay")
+      return [permissions.deny.filter((r: string) => r.startsWith('mcp__')), permissions.ask, deniedMcpServers, disableWorkflows]
+    }
+    const folder = [['mcp__folder'], ['mcp__asks'], deniedMcpServers, undefined], all = [['mcp__user'], undefined, undefined, true], none = [[], undefined, undefined, undefined]
+    assert.deepEqual(await starts(TAKES, true), folder)
+    assert.deepEqual(await starts(TAKES, false), all)
+    assert.deepEqual(await starts(TAKES, true, true), all)
+    assert.deepEqual(await starts(CLOCK, true), none)
+  })
+  test('a kagelet that takes handed work does not start when the limits cannot be read, the reason is kept, and a run that is open goes on', async () => {
+    const TAKES = 'C1:5.5#side-kagelet-replies'
+    let broken = true
+    const t = setup({ limits: () => { if (broken) throw new Error('cannot read settings.json'); return { folder: {}, all: {} } }, grants: { [TAKES]: [] }, ownFactsOnly: [TAKES] })
+    assert.equal(t.d.task(TAKES, t.task({ fromOwner: false }), 0), 'failed')
+    assert.match(t.d.lastStartError()!, /cannot read settings.json/)
+    assert.equal(t.sdk.runs.length, 0)
+    assert.equal(t.d.task('C2:5.5', t.task({ fromOwner: false, channel: 'C2' }), 1), 'starting')
+    broken = false
+    assert.equal(t.d.task(TAKES, t.task({ fromOwner: false }), 2), 'starting')
+    await tick()
+    broken = true
+    t.sdk.runs[1]!.end()
+    await new Promise(r => setTimeout(r, 60))
+    assert.equal(t.sdk.runs.length, 3)
+    t.s.runner.stop('C2:5.5'); t.s.runner.stop(TAKES)
+  })
+  test('a kagelet that takes handed work loads no settings file, and still gets the MCP servers its grant names, also with lean sessions off', async () => {
+    const TAKES = 'C1:5.5#side-kagelet-replies', CLOCK = 'C1:5.5#side-kagelet-news', grant = ['mcp__linear__list_issues']
+    const setups = { model: 'opus[1m]', effort: 'high', mcp: { linear: { command: 'linear-mcp' }, notes: { command: 'notes-mcp' } }, permissions: { allow: ['Bash(ls:*)'] } }
+    const starts = async (key: string, leanSessions: boolean, fromOwner = false) => {
+      const t = setup({ leanFor: ownFacts => ownFacts || leanSessions ? setups : undefined, grants: { [TAKES]: grant, [CLOCK]: grant }, ownFactsOnly: [TAKES] })
+      t.d.task(key, t.task({ fromOwner }), 0)
+      await tick()
+      const { settingSources, mcpServers, model, effort, settings } = t.sdk.runs[0]!.options
+      t.s.runner.stop(key)
+      return [settingSources, Object.keys(mcpServers).sort(), model, effort, settings.permissions.allow]
+    }
+    const own = [[], ['kage', 'linear'], 'opus[1m]', 'high', undefined]
+    assert.deepEqual(await starts(TAKES, true), own)
+    assert.deepEqual(await starts(TAKES, false), own)
+    assert.deepEqual(await starts(TAKES, false, true), own)
+    assert.deepEqual(await starts(CLOCK, true), [['project', 'local'], ...own.slice(1)])
+    assert.deepEqual(await starts(CLOCK, false), [['user', 'project', 'local'], ['kage'], undefined, undefined, undefined])
   })
   test("only the owner's and trusted threads load the owner's user setup; others get its model and only the MCP servers their grant names (#506)", async () => {
     const lean = { model: 'opus[1m]', effort: 'high', mcp: { linear: { command: 'linear-mcp' }, notes: { command: 'notes-mcp' } } }
@@ -1169,6 +1373,7 @@ describe('Kage sessions on the Agent SDK', () => {
     await tick()
     assert.deepEqual(t.drops, [['C1:5.5', ['Task from Ryu: and the summary'], '']])
     assert.ok(t.turns.some(([, tasks, , done]) => done && tasks.includes('Task from Ryu: and the summary')))
+    assert.deepEqual(t.ended[0], ['Task from Ryu: and the summary'])
     run.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
     await tick()
     assert.equal(t.sdk.runs.flatMap(r => r.said).filter(x => String(x).includes('and the summary')).length, 1)
@@ -1410,6 +1615,92 @@ describe('Kage sessions on the Agent SDK', () => {
     assert.notEqual(t.s.turnOf('C1:5.5'), turn, 'the turn ended, so its relays are cut')
     t.s.runner.stop('C1:5.5')
   })
+  describe('a chat in the app is on the computer only while everything behind the turn is', () => {
+    const key = 'mac:a1'
+    function chat() {
+      const t = setup({ transcript: true }), run = () => t.sdk.runs.at(-1)!
+      const state = (state: string) => run().emit({ type: 'system', subtype: 'session_state_changed', state })
+      const say = async (onComputer: boolean, o: Partial<Task> = {}) => { t.d.task(key, { ...t.task(), ...onComputer && { onComputer }, ...o }, 0); await tick(30) }
+      const yes = (onComputer: boolean) => { t.d.permission(key, 'r1'); t.d.verdict('r1', { type: 'verdict', request_id: 'r1', behavior: 'allow', ...onComputer && { onComputer } }) }
+      const done = async () => { run().emit({ type: 'result', total_cost_usd: 1 }); await tick(); state('idle'); await tick() }
+      const background = async (...ids: string[]) => { run().emit({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map(task_id => ({ task_id })) }); await tick() }
+      return { ...t, state, say, yes, done, background, open: () => t.s.computerTurn(key) !== undefined }
+    }
+    test('one message from a phone closes it for the rest of the session, whatever comes after', async () => {
+      const c = chat()
+      await c.say(true)
+      c.state('running')
+      await tick()
+      assert.equal(c.open(), true)
+      await c.say(false)
+      assert.equal(c.open(), false)
+      await c.done()
+      for (let turn = 0; turn < 3; turn++) {
+        await c.say(true)
+        c.state('running')
+        await tick()
+        assert.equal(c.open(), false)
+        await c.done()
+      }
+      c.d.end(key)
+      await c.say(true)
+      assert.equal(c.open(), true, 'a new session starts clean')
+      c.s.runner.stop(key)
+    })
+    test('it stays open over many turns typed on the computer, and closes between them', async () => {
+      const c = chat()
+      for (let turn = 0; turn < 3; turn++) {
+        await c.say(true)
+        c.state('running')
+        await tick()
+        assert.equal(c.open(), true)
+        await c.done()
+        assert.equal(c.open(), false)
+      }
+      c.s.runner.stop(key)
+    })
+    test('a yes from elsewhere closes it, a yes from the computer does not', async () => {
+      for (const onComputer of [true, false]) {
+        const c = chat()
+        await c.say(true)
+        c.yes(onComputer)
+        assert.equal(c.open(), onComputer)
+        c.state('running')
+        await c.done()
+        await c.say(true)
+        assert.equal(c.open(), onComputer)
+        c.s.runner.stop(key)
+      }
+    })
+    test('background work that the computer started may reach servers when it wakes the chat, until a yes from elsewhere', async () => {
+      const c = chat()
+      await c.say(true)
+      c.state('running')
+      await c.background('b1')
+      await c.done()
+      assert.equal(c.open(), false)
+      c.state('running')
+      await tick()
+      assert.equal(c.open(), true)
+      c.yes(false)
+      assert.equal(c.open(), false)
+      await c.say(true)
+      assert.equal(c.open(), false)
+      c.s.runner.stop(key)
+    })
+    test("a job's turn stays closed, also when its card is allowed on the computer", async () => {
+      const c = chat()
+      await c.say(true, { scheduled: true, job: 'j1' })
+      assert.equal(c.open(), false)
+      c.s.runner.stop(key)
+    })
+    test('a turn carried on after a restart is closed, because nobody knows what was behind it', async () => {
+      const c = chat()
+      await c.say(true, { resumed: true, replayed: true })
+      assert.equal(c.open(), false)
+      c.s.runner.stop(key)
+    })
+  })
   test("an owner thread's session gets the read token for kage status, a teammate's does not, and the owner key never enters a session", async () => {
     const t = setup()
     t.d.task('C1:5.5', t.task(), 0)
@@ -1469,6 +1760,64 @@ describe('Kage sessions on the Agent SDK', () => {
     assert.equal((await use({ hook: true, prompt: 'p' })).behavior, 'allow')
     assert.equal((await use({ hook: true, prompt: 'p' })).behavior, 'deny')
     assert.equal((await use({ on_channel: { channel: 'C0TEST9' }, prompt: 'p' })).interrupt, true)
+  })
+  test("a teammate's channel watch with a probe posts one card showing the command, and the yes runs schedule with no second card", async () => {
+    const t = setup({ deferred: true, schedules: true })
+    t.d.task('C1:5.5', t.task({ fromOwner: false }), 0)
+    await tick()
+    const on_channel = { bots: true, match: '^ERROR', channel: 'C0TEST9' }
+    const probe = { reads: ['/var/log/app.log'], ignore: ['^ts='], command: 'gh pr list' }
+    const bad = { channel: 'C1', thread_ts: '5.5', on_channel, probe, prompt: '   ', until: 'never' }
+    assert.equal((await t.sdk.runs[0]!.options.canUseTool('mcp__kage__schedule', bad, { signal: signal() })).interrupt, true)
+    t.approvals.answer(t.idOf(t.posts[0]!), 'allow', Date.now())
+    assert.equal((await t.sdk.runs[0]!.options.canUseTool('mcp__kage__schedule', bad, { signal: signal() })).behavior, 'allow')
+    assert.equal(await callKage(t.sdk.runs[0]!, 'schedule', bad), 'the prompt is empty')
+    const input = { ...bad, prompt: 'triage' }
+    const first = await t.sdk.runs[0]!.options.canUseTool('mcp__kage__schedule', input, { signal: signal() })
+    assert.equal(first.interrupt, true)
+    assert.equal(t.posts.length, 2)
+    assert.match(t.posts[1]!, /command: gh pr list/)
+    const unapproved = callKage(t.sdk.runs[0]!, 'schedule', input)
+    assert.equal(await Promise.race([unapproved, tick(40).then(() => 'needed card')]), 'needed card')
+    t.s.runner.stop('C1:5.5')
+    await unapproved
+    t.d.task('C1:5.5', t.task({ fromOwner: false }), 1)
+    await tick()
+    t.approvals.answer(t.idOf(t.posts[1]!), 'allow', Date.now())
+    assert.equal((await t.sdk.runs.at(-1)!.options.canUseTool('mcp__kage__schedule', input, { signal: signal() })).behavior, 'allow')
+    const postsBefore = t.posts.length
+    const out = await Promise.race([callKage(t.sdk.runs.at(-1)!, 'schedule', input), tick(40).then(() => 'hung on second card')])
+    assert.match(out, /^Kage schedule [0-9a-f]{8} set/)
+    assert.equal(t.posts.length, postsBefore)
+    t.s.runner.stop('C1:5.5')
+  })
+  test('a yes to a channel read covers that exact read once: a changed command, file or channel, a repeat, or a no needs its own card', async () => {
+    const input = { channel: 'C1', thread_ts: '5.5', on_channel: { channel: 'C0TEST9', match: '^ERROR' }, probe: { command: 'gh pr list', reads: ['/var/log/app.log'] }, prompt: 'triage', until: 'never' }
+    const changed = [
+      { ...input, probe: { ...input.probe, command: 'gh issue list' } },
+      { ...input, probe: { ...input.probe, reads: ['/var/log/other.log'] } },
+      { ...input, on_channel: { ...input.on_channel, channel: 'C0TEST8' } },
+    ]
+    const after = async (behavior: 'allow' | 'deny', calls: (typeof input)[]) => {
+      const t = setup({ schedules: true })
+      t.d.task('C1:5.5', t.task({ fromOwner: false }), 0)
+      await tick()
+      const run = t.sdk.runs[0]!
+      const asked = run.options.canUseTool('mcp__kage__schedule', input, { signal: signal() })
+      await tick()
+      assert.equal(t.posts.length, 1)
+      assert.match(t.posts[0]!, /as you, with no model/)
+      const id = t.idOf(t.posts[0]!)
+      t.d.verdict(id, { type: 'verdict', request_id: id, behavior })
+      assert.equal((await asked).behavior, behavior)
+      const got: string[] = []
+      for (const c of calls) got.push(await Promise.race([callKage(run, 'schedule', c), tick(40).then(() => 'needs a card')]))
+      t.s.runner.stop('C1:5.5')
+      return got.map(x => /^Kage schedule \w+ set/.test(x) ? 'set' : x)
+    }
+    assert.deepEqual(await after('allow', [input, input]), ['set', 'needs a card'])
+    for (const c of changed) assert.deepEqual(await after('allow', [c]), ['needs a card'])
+    assert.deepEqual(await after('deny', [input]), ['needs a card'])
   })
   test('a stored yes is spent even when no turn is open', async () => {
     const t = setup({ deferred: true })
@@ -1649,6 +1998,32 @@ describe('Kage sessions on the Agent SDK', () => {
     assert.equal((await run('mcp__kage__away')).hookSpecificOutput.permissionDecision, 'deny')
     const asked = await lane.canUseTool('Bash', { command: 'git push --force' }, { signal: signal() })
     assert.equal(asked.behavior, 'deny')
+  })
+  test("a teammate's task reads its own thread's files, also after the turn, and nobody else's", async () => {
+    const t = setup()
+    t.d.task('C1:5.5', t.task({ fromOwner: false }), 0)
+    await tick()
+    const read = async (file_path: string) => (await t.sdk.runs[0]!.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path } }, undefined, { signal: signal() })).hookSpecificOutput?.permissionDecision
+    assert.equal(await read('/cfg/files/C1_5.5/a.pdf'), undefined)
+    assert.equal(await read('/cfg/files/D9_1.1/a.pdf'), 'deny')
+    const old = '0a1b2c3d-1111-4111-8111-000000000002', chat = `${process.env.HOME}/.claude/projects/-x/${old}.jsonl`
+    assert.equal(await read(chat), 'deny')
+    t.d.task('C1:5.5', { ...t.task({ fromOwner: false }), past: old, meta: { channel: 'D7', thread_ts: '7.7', place: 'x', permalink: '' } }, 1)
+    await tick()
+    assert.equal(await read(chat), undefined)
+    assert.equal(await read('/cfg/files/D7_7.7/a.pdf'), undefined)
+    const walls = t.sdk.runs[0]!.options.settings.sandbox?.filesystem
+    if (walls) assert.ok(walls.denyRead.includes('/cfg/files') && walls.allowRead.includes('/cfg/files/C1_5.5'))
+  })
+  test('a held step that can never be kept as a rule does not offer the owner to reply always', async () => {
+    const key = 'C1:5.5#side-kagelet-ops'
+    const t = setup({ grants: { [key]: ['all'] }, deferred: true })
+    t.d.task(key, t.task({ fromOwner: false }), 0)
+    await tick()
+    await t.sdk.runs[0]!.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'kubectl apply -f "a b.yaml"' } }, undefined, { signal: signal() })
+    assert.equal(t.posts.length, 1)
+    assert.match(JSON.stringify(t.posts[0]), /one-way step/)
+    assert.doesNotMatch(JSON.stringify(t.posts[0]), /always/)
   })
   test('a kagelet\'s held step posts the owner\'s card; the yes lets the same command through once, whatever its description', async () => {
     const key = 'C1:5.5#side-kagelet-ops'
@@ -1887,12 +2262,69 @@ describe('Kage sessions on the Agent SDK', () => {
     await tick()
     assert.match(t.sdk.runs[1]!.said.at(-1)!, /again/)
   })
+  test('a Claude that keeps exiting before it answers is given up on, and the request is reported as failed', async () => {
+    const t = setup({ transcript: true, restartMs: 1 })
+    t.d.task('C1:5.5', t.task({ content: 'hello' }), 0)
+    for (let i = 0; i < 12; i++) { await tick(5); t.sdk.runs.at(-1)!.end() }
+    await tick(30)
+    assert.equal(t.sdk.runs.length, 5)
+    assert.deepEqual(t.cuts, [[['hello'], 'failed', undefined]])
+    assert.equal(t.d.task('C1:5.5', t.task({ content: 'again' }), 1), 'starting')
+    await tick()
+    assert.equal(t.sdk.runs.length, 6)
+    assert.match(t.sdk.runs[5]!.said.at(-1)!, /again/)
+    t.s.runner.stop('C1:5.5')
+  })
+  test('a Claude that never connects is given up on too, and a request it never got is reported as failed', async () => {
+    const t = setup({ silent: true, restartMs: 1 })
+    t.d.task('C1:5.5', t.task({ content: 'hello' }), 0)
+    for (let i = 0; i < 12; i++) { await tick(5); t.sdk.runs.at(-1)!.end() }
+    await tick(30)
+    assert.equal(t.sdk.runs.length, 5)
+    assert.deepEqual(t.cuts, [[['hello'], 'failed', 'crashed']])
+    assert.deepEqual(t.d.sweep(10 * 60_000), [])
+  })
+  const fourExits = async (t: ReturnType<typeof setup>) => { for (let i = 0; i < 4; i++) { await tick(8); t.sdk.runs.at(-1)!.end() } await tick(15) }
+  test('the owner joining a session after four exits is not a fifth one', async () => {
+    const t = setup({ transcript: true, restartMs: 1 })
+    t.d.task('C1:5.5', t.task({ fromOwner: false, content: 'Task from Sam: one' }), 0)
+    await fourExits(t)
+    t.d.task('C1:5.5', t.task({ content: 'owner: two' }), 1)
+    await tick(30)
+    assert.equal(t.sdk.runs.length, 6)
+    assert.match(t.sdk.runs[5]!.said.at(-1)!, /owner: two/)
+    t.s.runner.stop('C1:5.5')
+  })
+  test("giving up also reports the owner's message that waited for a woken turn", async () => {
+    const t = setup({ transcript: true, restartMs: 1 })
+    t.d.task('C1:5.5', t.task({ fromOwner: false, content: 'Task from Sam: one' }), 0)
+    await fourExits(t)
+    t.sdk.runs[4]!.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    await tick()
+    t.d.task('C1:5.5', t.task({ content: 'owner: two' }), 1)
+    t.sdk.runs[4]!.end()
+    await tick(20)
+    assert.deepEqual(t.cuts.at(-1), [['owner: two'], 'failed', 'crashed'])
+    assert.deepEqual(t.turns.at(-1), ['C1:5.5', ['owner: two'], undefined, undefined])
+  })
+  test('an answer between two exits starts the count again', async () => {
+    const t = setup({ transcript: true, restartMs: 1 })
+    t.d.task('C1:5.5', t.task(), 0)
+    for (let i = 0; i < 7; i++) {
+      await tick(5)
+      if (i === 3) { t.sdk.runs.at(-1)!.emit({ type: 'result', total_cost_usd: 1 }); await tick() }
+      t.sdk.runs.at(-1)!.end()
+    }
+    await tick(30)
+    assert.equal(t.sdk.runs.length, 8)
+    t.s.runner.stop('C1:5.5')
+  })
   test('set_model switches the running session, and the thread keeps the pick when its session comes back', async () => {
     const t = setup({ transcript: true })
     t.d.task('C1:5.5', t.task(), 0)
     await tick()
     assert.equal((await t.sdk.runs[0]!.options.canUseTool('mcp__kage__set_model', {}, { signal: signal() })).behavior, 'allow')
-    for (const tool of ['flag_knowledge', 'dream_lessons', 'post_as_owner', 'follow_thread']) assert.equal((await t.sdk.runs[0]!.options.canUseTool(`mcp__kage__${tool}`, {}, { signal: signal() })).behavior, 'allow', tool)
+    for (const tool of ['flag_knowledge', 'dream_lessons', 'post_as_owner', 'follow_thread', 'take_over_chat']) assert.equal((await t.sdk.runs[0]!.options.canUseTool(`mcp__kage__${tool}`, {}, { signal: signal() })).behavior, 'allow', tool)
     const r = await t.call('set_model', { model: 'opus', effort: 'max' })
     assert.deepEqual(t.sdk.runs[0]!.set, [{ model: 'opus' }, { effortLevel: 'max' }])
     assert.match(r.content[0].text, /opus.*max/)
@@ -1947,7 +2379,7 @@ test('the usage limit, whole: no post but the notice, the inbox message kept, an
   const dir = mkdtempSync(join(tmpdir(), 'kage-sdk-'))
   let d!: Dispatcher<ToSession>
   const limits = limitPause({
-    store, log: () => {}, tellOwner: () => {}, time: () => '18:05',
+    scheduled: () => true, store, log: () => {}, tellOwner: () => {}, time: () => '18:05',
     end: key => d.end(key).filter(m => m.type === 'task'),
     notice: (_t, text) => posts.push(text),
     replay: async r => { replayed.push(r.payload) },
@@ -1956,10 +2388,10 @@ test('the usage limit, whole: no post but the notice, the inbox message kept, an
   const s = sdkSessions({
     sdk: { query: sdk.query as any, createSdkMcpServer, tool }, hub: () => d,
     tools: (_key, send) => sessionTools({ title: 'Kage', owner: () => 'UOWNER', bot: slack as any, user: slack as any, botDm: () => 'DBOT', dir, ledgers: openLedgers(dir), send, memory: { own: '/own', owner: '/owner' } }),
-    hasTranscript: () => false, toHub: () => {}, options: { cwd: '/home' }, ownerMemory: '/owner', envFile: '/cfg/env', codeDir: '/code/kage', restartMs: 10,
+    ownFactsOnly: () => false, ownFactSessions: { stale: () => false, opened: () => {} }, ownerLimits: () => ({ folder: {}, all: {} }), hasTranscript: () => false, toHub: () => {}, options: { cwd: '/home' }, ownerMemory: '/owner', envFile: '/cfg/env', codeDir: '/code/kage', restartMs: 10,
     onTurn: (key, tasks, limit) => limits.turn(key, tasks, limit, 1000),
   })
-  d = new Dispatcher<ToSession>(s.runner, { max: 2, idleMs: 60_000, connectMs: 60_000, evictMs: 1, newId: () => ID })
+  d = new Dispatcher<ToSession>(s.runner, { max: 2, idleMs: 60_000, connectMs: 60_000, evictMs: 1, stale: () => false, onHeld: () => {}, newId: () => ID })
   const hear = (ts: string, now: number) => {
     const task: Task = { type: 'task', content: `Task from Sam: ${ts}`, fromOwner: false, meta: { channel: 'C1', thread_ts: '5.5', place: '#general', permalink: '' }, origin: { channel: 'C1', ts } }
     store.take(`slack:C1:${ts}`, 'slack', `original event ${ts}`, now)
@@ -2097,4 +2529,568 @@ test('a private check closes only on its own successful nonempty SDK answer', as
     assert.deepEqual(t.answers, result === 'checked' ? ['dm check 123'] : [])
     t.s.runner.stop('dm')
   }
+})
+
+describe('a turn that failed or was cut is told apart from one that ended', () => {
+  const running = async (t: ReturnType<typeof setup>) => {
+    t.d.task('C1:5.5', t.task({ content: 'Task from Sam: merge it' }), 0)
+    await tick()
+    t.sdk.runs[0]!.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    await tick()
+    return t.sdk.runs[0]!
+  }
+  test('a result with an error cuts the turn as failed and never ends it', async () => {
+    const t = setup(), run = await running(t)
+    run.emit({ type: 'result', total_cost_usd: 0, is_error: true, subtype: 'error_during_execution' })
+    await tick()
+    assert.deepEqual([t.ended, t.cuts], [[], [[['Task from Sam: merge it'], 'failed', undefined]]])
+    t.s.runner.stop('C1:5.5')
+  })
+  const offline = { type: 'assistant', parent_tool_use_id: null, error: 'server_error', message: { content: [] } }
+  const failedResult = { type: 'result', total_cost_usd: 0, is_error: true }
+  const scheduledRun = async () => {
+    const t = setup()
+    t.d.task('C1:5.5', { ...t.task(), scheduled: true, job: 'j1' }, 0)
+    await tick()
+    return { t, run: t.sdk.runs[0]! }
+  }
+  test('a scheduled run that could not reach Claude and did nothing is handed back to run again, not cut', async () => {
+    const { t, run } = await scheduledRun()
+    run.emit(offline)
+    run.emit(failedResult)
+    await tick()
+    assert.deepEqual([t.lost, t.cuts], [[['C1:5.5', ['j1']]], []])
+    t.s.runner.stop('C1:5.5')
+  })
+  test('a scheduled run that used a tool before the connection dropped is cut, so nothing is sent twice', async () => {
+    const { t, run } = await scheduledRun()
+    run.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: {} }] } })
+    run.emit(offline)
+    run.emit(failedResult)
+    await tick()
+    assert.deepEqual([t.lost, t.cuts.length], [[], 1])
+    t.s.runner.stop('C1:5.5')
+  })
+  test('a scheduled run whose first turn worked is cut when a later turn cannot reach Claude, so its work is not done twice', async () => {
+    const { t, run } = await scheduledRun()
+    run.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'shell', description: 'watch' }] })
+    run.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: {} }] } })
+    run.emit({ type: 'result', total_cost_usd: 0, is_error: false, subtype: 'success', result: '' })
+    await tick()
+    assert.deepEqual([t.lost, t.cuts, t.ended], [[], [], []], 'the job still waits for its command')
+    run.emit(offline)
+    run.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+    run.emit(failedResult)
+    await tick()
+    assert.deepEqual([t.lost, t.cuts.length], [[], 1])
+    t.s.runner.stop('C1:5.5')
+  })
+  test('only an unreachable Claude hands a run back: a refused sign-in and an app check are cut', async () => {
+    const refused = await scheduledRun()
+    refused.run.emit({ ...offline, error: 'authentication_failed' })
+    refused.run.emit(failedResult)
+    const check = setup()
+    check.d.task('C1:5.5', { ...check.task(), scheduled: true, job: 'j1', checkAt: 1 }, 0)
+    await tick()
+    check.sdk.runs[0]!.emit(offline)
+    check.sdk.runs[0]!.emit(failedResult)
+    await tick()
+    for (const t of [refused.t, check]) assert.deepEqual([t.lost, t.cuts.length], [[], 1])
+    for (const t of [refused.t, check]) t.s.runner.stop('C1:5.5')
+  })
+  test("a person's message that could not reach Claude is still cut, so they are told", async () => {
+    const t = setup(), run = await running(t)
+    run.emit(offline)
+    run.emit(failedResult)
+    await tick()
+    assert.deepEqual([t.lost, t.cuts.length], [[], 1])
+    t.s.runner.stop('C1:5.5')
+  })
+  test('a signed-out Claude names its cause', async () => {
+    const t = setup(), run = await running(t)
+    run.emit({ type: 'assistant', parent_tool_use_id: null, error: 'authentication_failed', message: { content: [] } })
+    run.emit({ type: 'result', total_cost_usd: 0, is_error: true })
+    await tick()
+    assert.deepEqual(t.cuts, [[['Task from Sam: merge it'], 'failed', 'signed-out']])
+    t.s.runner.stop('C1:5.5')
+  })
+  test('an idle session with a command still running is busy in the background until it is two hours old', async t2 => {
+    const t = setup(), run = await running(t)
+    run.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'npm test' }] })
+    run.emit({ type: 'result', total_cost_usd: 1 })
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+    await tick()
+    assert.equal(t.s.runner.busy('C1:5.5'), 'background')
+    t2.mock.method(Date, 'now', () => new Date().getTime() + 2 * 3600_000 + 1000)
+    assert.equal(t.s.runner.busy('C1:5.5'), false)
+    t.s.runner.stop('C1:5.5')
+  })
+  test('a stop the owner asked for cuts the running turn as stopped', async () => {
+    const t = setup()
+    await running(t)
+    t.d.endThread('C1:5.5', true)
+    assert.deepEqual([t.ended, t.cuts], [[], [[['Task from Sam: merge it'], 'stopped', undefined]]])
+  })
+  test('a session closed because the safety check stopped the turn is cut as blocked, so no second line follows', async () => {
+    const t = setup(), run = await running(t)
+    run.emit({ type: 'system', subtype: 'model_refusal_no_fallback', original_model: 'opus', api_refusal_category: 'cyber' })
+    await tick()
+    t.s.runner.stop('C1:5.5')
+    assert.deepEqual(t.cuts, [[['Task from Sam: merge it'], 'blocked', undefined]])
+  })
+  test('a session Kage closes on its own cuts the running turn as closed', async () => {
+    const t = setup()
+    await running(t)
+    t.s.runner.stop('C1:5.5')
+    assert.deepEqual([t.ended, t.cuts], [[], [[['Task from Sam: merge it'], 'closed', undefined]]])
+  })
+  test('a process that dies mid-turn cuts the turn it was running, not one it never read', async () => {
+    const t = setup(), run = await running(t)
+    run.end()
+    await tick(30)
+    assert.deepEqual(t.cuts, [[['Task from Sam: merge it'], 'failed', undefined]])
+    t.sdk.runs[1]!.emit({ type: 'result', total_cost_usd: 1 })
+    await tick()
+    assert.deepEqual(t.ended, [])
+    t.s.runner.stop('C1:5.5')
+  })
+})
+
+describe('a turn that ends with closing text and nothing posted says so', () => {
+  const use = (name: string, isError?: true, input: object = {}) => [
+    { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'u1', name, input }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'u1', ...isError && { is_error: true } }] } },
+  ]
+  const endsWith = async (frames: object[], result: object) => {
+    const t = setup()
+    t.d.task('C1:5.5', t.task({ content: 'Task from Sam: how many?' }), 0)
+    await tick()
+    for (const m of [...frames, { type: 'result', total_cost_usd: 1, subtype: 'success', ...result }]) t.sdk.runs[0]!.emit(m)
+    await tick()
+    t.s.runner.stop('C1:5.5')
+    return t.silent
+  }
+  test('closing text with no post names the thread', async () => assert.deepEqual(await endsWith([], { result: 'There are 12.' }), ['C1:5.5']))
+  test('a reply, edit, file or canvas that went through is an answer', async () => {
+    for (const name of ['mcp__kage__reply', 'mcp__kage__edit_message', 'mcp__kage__send_file', 'mcp__kage__edit_canvas']) assert.deepEqual(await endsWith(use(name), { result: 'Done.' }), [undefined])
+  })
+  test('a post that was refused is not an answer', async () => assert.deepEqual(await endsWith(use('mcp__kage__reply', true), { result: 'There are 12.' }), ['C1:5.5']))
+  test('closing text that says no reply is needed is silence on purpose', async () => {
+    for (const result of ['No reply needed.', 'No response is needed here.', 'Nothing to add.']) assert.deepEqual(await endsWith([], { result }), [undefined], result)
+    for (const result of ['No action is needed on your side, the deploy already went out.', 'There is nothing to add to the invoice: the total is $40.', 'No reply needed. The total is $40.']) assert.deepEqual(await endsWith([], { result }), ['C1:5.5'], result)
+  })
+  test('a post made before a background command ended still counts when that command wakes the session', async () => {
+    const t = setup(), tasks = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map(task_id => ({ task_id, task_type: 'local_bash', description: 'npm test' })) })
+    t.d.task('C1:5.5', t.task({ content: 'Task from Sam: run it' }), 0)
+    await tick()
+    for (const m of [...use('mcp__slack__slack_send_message'), tasks('b1'), { type: 'result', total_cost_usd: 1, subtype: 'success', result: 'Started.' }, tasks(), { type: 'result', total_cost_usd: 2, subtype: 'success', result: 'It passed.' }]) t.sdk.runs[0]!.emit(m)
+    await tick()
+    t.s.runner.stop('C1:5.5')
+    assert.deepEqual(t.silent, [undefined])
+  })
+  test('a reply to one question does not hide an unposted answer to the next, while a server still runs', async () => {
+    const t = setup(), running = { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'npm start' }] }
+    t.d.task('C1:5.5', t.task({ content: 'Task from Sam: start it' }), 0)
+    await tick()
+    for (const m of [...use('mcp__kage__reply'), running, { type: 'result', total_cost_usd: 1, subtype: 'success', result: 'Up.' }, { type: 'system', subtype: 'session_state_changed', state: 'idle' }]) t.sdk.runs[0]!.emit(m)
+    await tick()
+    t.d.task('C1:5.5', t.task({ content: 'Task from Sam: which port?' }), 1)
+    await tick()
+    t.sdk.runs[0]!.emit({ type: 'result', total_cost_usd: 2, subtype: 'success', result: 'Port 3000.' })
+    await tick()
+    assert.deepEqual([t.ended, t.silent], [[['Task from Sam: which port?']], ['C1:5.5']])
+    t.s.runner.stop('C1:5.5')
+  })
+  test('an ended turn names the tasks that neither got a reply nor told the owner, with what it wrote', async () => {
+    const cases: [object[], object, unknown][] = [
+      [[], { result: 'Friday works.' }, [['Task from Sam: friday?'], 'Friday works.']],
+      [[], { result: 'No reply needed.' }, [['Task from Sam: friday?'], 'No reply needed.']],
+      [use('mcp__slack__slack_send_message'), { result: 'Posted in #ops.' }, [['Task from Sam: friday?'], 'Posted in #ops.']],
+      [use('mcp__kage__reply', true), { result: 'It failed.' }, [['Task from Sam: friday?'], 'It failed.']],
+      [use('mcp__slack__slack_send_message', undefined, { channel_id: 'C0TEST1' }), { result: 'Posted.' }, [['Task from Sam: friday?'], 'Posted.']],
+      [use('mcp__slack__slack_send_message', true, { channel_id: 'UOWNER' }), { result: 'It failed.' }, [['Task from Sam: friday?'], 'It failed.']],
+      [use('mcp__slack__slack_send_message', undefined, { channel_id: 'UOWNER' }), { result: 'Told you.' }, undefined],
+      [use('mcp__kage__post_as_owner', undefined, { channel: 'whatsapp', to: 'DBOT' }), { result: 'Told you.' }, undefined],
+      [use('mcp__kage__message_people', undefined, { users: ['UKIM'] }), { result: 'Told you both.' }, undefined],
+      [use('mcp__kage__take_over_chat'), { result: 'I answer there now.' }, undefined],
+      [use('mcp__kage__take_over_chat', undefined, { stop: true }), { result: 'Stopped.' }, [['Task from Sam: friday?'], 'Stopped.']],
+      [use('mcp__kage__reply'), { result: 'Done.' }, undefined],
+    ]
+    for (const [frames, result, want] of cases) {
+      const t = setup()
+      t.d.task('C1:5.5', t.task({ content: 'Task from Sam: friday?' }), 0)
+      await tick()
+      for (const m of [...frames, { type: 'result', total_cost_usd: 1, subtype: 'success', ...result }]) t.sdk.runs[0]!.emit(m)
+      await tick()
+      t.s.runner.stop('C1:5.5')
+      assert.deepEqual(t.noReply, [want], JSON.stringify([frames, result]))
+    }
+  })
+  test('a reply made before a background command ended still counts for that task', async () => {
+    const t = setup(), tasks = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map(id => ({ task_id: id, task_type: 'local_bash', description: 'npm test' })) })
+    t.d.task('C1:5.5', t.task({ content: 'Task from Sam: friday?' }), 0)
+    await tick()
+    for (const m of [...use('mcp__kage__reply'), tasks('b1'), { type: 'result', total_cost_usd: 1, subtype: 'success', result: 'Started.' }, tasks(), { type: 'result', total_cost_usd: 2, subtype: 'success', result: 'It passed.' }]) t.sdk.runs[0]!.emit(m)
+    await tick()
+    t.s.runner.stop('C1:5.5')
+    assert.deepEqual(t.noReply, [undefined])
+  })
+  test('no closing text is silence on purpose', async () => assert.deepEqual(await endsWith([], { result: '  ' }), [undefined]))
+})
+
+describe('what the quiet turn watch sees', () => {
+  const SAID = { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'hm' }] } }
+  const steps = (type: 'assistant' | 'user', block: object) => ({ type, parent_tool_use_id: null, message: { content: [block] } })
+  const running = async (channel = 'C1', key = 'C1:5.5') => {
+    const t = setup({ grants: {} })
+    t.d.task(key, t.task({ channel, content: 'Task from Sam: merge it' }), 0)
+    await tick()
+    const run = t.sdk.runs[0]!
+    const see = async (m: object) => { run.emit(m); await tick() }
+    const seen = () => t.s.watched()[0]!
+    return { t, run, see, seen, stop: () => t.s.runner.stop(key) }
+  }
+
+  test('a running turn moves its beat on each message, and not on a queue or timer frame', async () => {
+    const r = await running()
+    const before = r.seen().beat
+    await r.see({ type: 'command_lifecycle', command_uuid: 'x', state: 'queued' })
+    await r.see({ type: 'tool_progress', tool_use_id: 'tu1' })
+    assert.equal(r.seen().beat, before)
+    await r.see(SAID)
+    assert.equal(r.seen().beat, before + 1)
+    assert.deepEqual([r.seen().working, r.seen().waiting], [false, false])
+    r.stop()
+  })
+
+  test('a step with no result yet, or a command left running, counts as work', async () => {
+    const r = await running()
+    await r.see(steps('assistant', { type: 'tool_use', id: 'tu1', name: 'Bash', input: {} }))
+    assert.equal(r.seen().working, true)
+    await r.see(steps('user', { type: 'tool_result', tool_use_id: 'tu1' }))
+    assert.equal(r.seen().working, false)
+    await r.see({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'npm test' }] })
+    assert.equal(r.seen().working, true)
+    r.stop()
+  })
+
+  test('a turn on the owner\'s card is waiting', async () => {
+    const r = await running()
+    void r.run.options.canUseTool('Bash', { command: 'rm x' }, { signal: signal() })
+    await tick()
+    assert.equal(r.seen().waiting, true)
+    r.stop()
+  })
+
+  test('the turn a finished command wakes is still watched for the task that waits on it', async () => {
+    const r = await running()
+    await r.see({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'npm test' }] })
+    await r.see({ type: 'result', total_cost_usd: 1 })
+    await r.see({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+    assert.deepEqual(r.t.s.watched(), [])
+    await r.see({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+    await r.see({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    assert.deepEqual(r.seen().tasks.map(x => x.content), ['Task from Sam: merge it'])
+    r.stop()
+  })
+
+  const status = (value: string | null) => ({ type: 'system', subtype: 'status', status: value })
+  const open = { type: 'tool_use', id: 'tu1', name: 'Bash', input: {} }
+
+  test('a compaction counts as work until it ends', async () => {
+    const r = await running()
+    await r.see(status('compacting'))
+    assert.equal(r.seen().working, true)
+    await r.see({ type: 'system', subtype: 'compact_boundary' })
+    assert.equal(r.seen().working, false)
+    await r.see(status('compacting'))
+    await r.see(status(null))
+    assert.equal(r.seen().working, false)
+    r.stop()
+  })
+
+  test('a thinking estimate is progress', async () => {
+    const r = await running()
+    const before = r.seen().beat
+    await r.see({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 50, estimated_tokens_delta: 50 })
+    assert.equal(r.seen().beat, before + 1)
+    r.stop()
+  })
+
+  test('a retry that waits for the usage limit is waiting until the model answers again', async () => {
+    const r = await running()
+    await r.see({ type: 'system', subtype: 'api_retry', retry_delay_ms: 3600_000, usage_limit: { resets_at: 0 } })
+    assert.equal(r.seen().waiting, true)
+    await r.see(SAID)
+    assert.equal(r.seen().waiting, false)
+    await r.see({ type: 'system', subtype: 'api_retry', retry_delay_ms: 1000 })
+    assert.equal(r.seen().waiting, false)
+    r.stop()
+  })
+
+  test('a step left with no result does not outlive its turn', async () => {
+    const r = await running()
+    await r.see(steps('assistant', open))
+    await r.see({ type: 'result', total_cost_usd: 1 })
+    r.t.d.task('C1:5.5', r.t.task({ content: 'Task from Sam: again' }), 1)
+    await tick()
+    assert.equal(r.seen().working, false)
+    r.stop()
+  })
+
+  test('a step or compaction open when the process dies does not outlive it', async () => {
+    const r = await running()
+    await r.see(steps('assistant', open))
+    await r.see(status('compacting'))
+    r.run.end()
+    await tick(40)
+    r.t.d.task('C1:5.5', r.t.task({ content: 'Task from Sam: again' }), 1)
+    await tick()
+    assert.equal(r.seen().working, false)
+    r.stop()
+  })
+
+  test('a finished turn and a kagelet run are not watched', async () => {
+    const r = await running()
+    await r.see({ type: 'result', total_cost_usd: 1 })
+    assert.deepEqual(r.t.s.watched(), [])
+    r.stop()
+    const lane = await running('C1', 'C1:5.5#side-kagelet-ops')
+    assert.deepEqual(lane.t.s.watched(), [])
+    lane.stop()
+  })
+
+  const MATE = 'U0TEST1', OTHER = 'U0TEST2', KEY = 'C1:5.5'
+  const from = (t: ReturnType<typeof setup>, who: string, content: string, extra: Partial<Task> = {}) => ({ ...t.task({ fromOwner: false, content }), from: who, ...extra })
+  const background = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map(task_id => ({ task_id })) })
+  const idle = { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+  const midTurn = async (first: (t: ReturnType<typeof setup>) => Task = t => from(t, MATE, 'Task from Sam: one'), o: Parameters<typeof setup>[0] = {}) => {
+    const t = setup(o)
+    t.d.task(KEY, first(t), 0)
+    await tick()
+    const run = t.sdk.runs[0]!
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    await tick()
+    return { t, run }
+  }
+  const stoppedResult = { type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 1 }
+
+  test('a teammate ends a turn that holds only their request: the session stays, and the request is stopped, not failed', async () => {
+    const { t, run } = await midTurn()
+    assert.equal(t.s.endsOnly(KEY, MATE), true)
+    assert.equal(t.s.endOwnTurn(KEY, MATE), true)
+    assert.equal(t.sdk.interrupted.length, 1)
+    run.emit(stoppedResult)
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+    await tick()
+    assert.deepEqual(t.cuts, [[['Task from Sam: one'], 'stopped', undefined]])
+    assert.deepEqual([run.closed, t.sdk.runs.length, t.ended], [false, 1, []])
+    assert.equal(t.d.task(KEY, from(t, OTHER, 'Task from Kim: two'), 1), 'sent')
+    t.s.runner.stop(KEY)
+  })
+  test('someone else is refused, and so is a turn with nothing running', async () => {
+    const { t, run } = await midTurn()
+    assert.equal(t.s.endOwnTurn(KEY, OTHER), false)
+    assert.equal(t.s.endOwnTurn('C9:1.1', MATE), false)
+    run.emit({ type: 'result', total_cost_usd: 1 })
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, MATE), false)
+    assert.equal(t.sdk.interrupted.length, 0)
+    t.s.runner.stop(KEY)
+  })
+  test("a turn that also holds another person's, the owner's or a job's request is not ended", async () => {
+    for (const other of [(t: ReturnType<typeof setup>) => from(t, OTHER, 'Task from Kim: two'), (t: ReturnType<typeof setup>) => ({ ...t.task({ content: 'Task from the owner: two' }), from: 'UOWNER' }), (t: ReturnType<typeof setup>) => from(t, MATE, 'job', { job: 'J1', scheduled: true })]) {
+      const { t } = await midTurn()
+      t.d.task(KEY, other(t), 1)
+      await tick()
+      assert.equal(t.s.endsOnly(KEY, MATE), false)
+      assert.equal(t.s.endOwnTurn(KEY, MATE), false)
+      assert.equal(t.sdk.interrupted.length, 0)
+      t.s.runner.stop(KEY)
+    }
+  })
+  test("a turn is not ended while another person's request waits on a command in the background, which the end would kill", async () => {
+    const { t, run } = await midTurn(t => from(t, OTHER, 'Task from Kim: tests'))
+    run.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1' }] })
+    run.emit({ type: 'result', total_cost_usd: 1 })
+    await tick()
+    t.d.task(KEY, from(t, MATE, 'Task from Sam: two'), 1)
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, MATE), false)
+    assert.equal(t.sdk.interrupted.length, 0)
+    t.s.runner.stop(KEY)
+  })
+  test('a turn is not ended while a command that no waiting request owns still runs', async () => {
+    const { t, run } = await midTurn(t => from(t, OTHER, 'Task from Kim: tests'))
+    run.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1' }] })
+    run.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 1 })
+    run.emit(idle)
+    await tick()
+    t.d.task(KEY, from(t, MATE, 'Task from Sam: two'), 1)
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, MATE), false)
+    t.s.runner.stop(KEY)
+  })
+  test('their own request that waits on a background command is stopped with the turn', async () => {
+    const { t, run } = await midTurn()
+    run.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1' }] })
+    run.emit({ type: 'result', total_cost_usd: 1 })
+    run.emit(background())
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, MATE), true)
+    run.emit(stoppedResult)
+    await tick()
+    assert.deepEqual(t.cuts, [[['Task from Sam: one'], 'stopped', undefined]])
+    t.s.runner.stop(KEY)
+    assert.equal(t.cuts.length, 1)
+  })
+  test('a request that lands after the stop, not yet read, stays for the next turn', async () => {
+    const { t, run } = await midTurn()
+    t.s.endOwnTurn(KEY, MATE)
+    t.d.task(KEY, from(t, OTHER, 'Task from Kim: two'), 1)
+    await tick()
+    run.emit(stoppedResult)
+    await tick()
+    assert.deepEqual(t.cuts, [[['Task from Sam: one'], 'stopped', undefined]])
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    run.emit({ type: 'result', total_cost_usd: 2 })
+    await tick()
+    assert.deepEqual(t.ended, [['Task from Kim: two']])
+    t.s.runner.stop(KEY)
+  })
+  test("the owner's message that Claude read in the stopped turn runs again, as the owner", async () => {
+    const { t, run } = await midTurn()
+    t.s.endOwnTurn(KEY, MATE)
+    t.d.task(KEY, { ...t.task({ content: 'Task from the owner: two' }), from: 'UOWNER' }, 1)
+    await tick()
+    run.emit({ type: 'command_lifecycle', command_uuid: run.uuids.at(-1), state: 'completed' })
+    run.emit(stoppedResult)
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+    await tick(30)
+    assert.deepEqual(t.cuts, [[['Task from Sam: one'], 'stopped', undefined]])
+    assert.match(t.sdk.runs.flatMap(r => r.said).at(-1)!, /runs now with the owner's tools[\s\S]*Task from the owner: two/)
+    t.s.runner.stop(KEY)
+  })
+  test('a stop that found no turn left to end does not stop the next one', async () => {
+    const { t, run } = await midTurn()
+    t.s.endOwnTurn(KEY, MATE)
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+    await tick()
+    t.d.task(KEY, from(t, OTHER, 'Task from Kim: two'), 1)
+    await tick()
+    run.emit({ type: 'result', total_cost_usd: 2 })
+    await tick()
+    assert.deepEqual([t.cuts, t.ended.at(-1)?.at(-1)], [[], 'Task from Kim: two'])
+    t.s.runner.stop(KEY)
+  })
+  test("a message sent into a turn that another command woke is not proof of what runs, so it is refused", async () => {
+    const { t, run } = await midTurn(t => from(t, OTHER, 'Task from Kim: tests'))
+    run.emit(background('b1'))
+    run.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 1 })
+    run.emit(idle)
+    run.emit(background())
+    run.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+    await tick()
+    t.d.task(KEY, from(t, MATE, 'Task from Sam: two'), 1)
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, MATE), false)
+    t.s.runner.stop(KEY)
+  })
+  test('a request that waited for another turn is theirs to stop once its own turn starts, and not before', async () => {
+    const { t, run } = await midTurn(t => from(t, OTHER, 'Task from Kim: one'))
+    t.d.task(KEY, from(t, MATE, 'Task from Sam: two'), 1)
+    await tick()
+    run.emit({ type: 'result', total_cost_usd: 1 })
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, MATE), false)
+    run.emit({ type: 'command_lifecycle', command_uuid: run.uuids[1], state: 'started' })
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, OTHER), false)
+    assert.equal(t.s.endOwnTurn(KEY, MATE), true)
+    run.emit(stoppedResult)
+    run.emit(idle)
+    await tick()
+    assert.deepEqual(t.cuts, [[['Task from Sam: two'], 'stopped', undefined]])
+    t.s.runner.stop(KEY)
+  })
+  test('a request that waits on a command still running does not prove that the woken turn is theirs', async () => {
+    const { t, run } = await midTurn()
+    run.emit(background('b1'))
+    run.emit({ type: 'result', total_cost_usd: 1 })
+    await tick()
+    assert.equal(t.s.endOwnTurn(KEY, MATE), false)
+    t.s.runner.stop(KEY)
+  })
+  test("the owner's message that waits for a woken turn, or for a rerun, keeps a teammate from ending it", async () => {
+    for (const readInTurn of [false, true]) {
+      const { t, run } = await midTurn()
+      run.emit(background('b1'))
+      if (readInTurn) {
+        t.d.task(KEY, { ...t.task({ content: 'Task from the owner: two' }), from: 'UOWNER' }, 1)
+        await tick()
+        run.emit({ type: 'command_lifecycle', command_uuid: run.uuids[1], state: 'completed' })
+      }
+      run.emit({ type: 'result', total_cost_usd: 1 })
+      run.emit(background())
+      await tick()
+      if (!readInTurn) {
+        assert.equal(t.s.endsOnly(KEY, MATE), true)
+        t.d.task(KEY, { ...t.task({ content: 'Task from the owner: two' }), from: 'UOWNER' }, 1)
+        await tick()
+      }
+      assert.equal(t.s.endOwnTurn(KEY, MATE), false, String(readInTurn))
+      t.s.runner.stop(KEY)
+    }
+  })
+  test('a turn that ends by itself as the stop arrives is done, not stopped', async () => {
+    const { t, run } = await midTurn()
+    t.s.endOwnTurn(KEY, MATE)
+    run.emit({ type: 'result', subtype: 'success', result: 'There are 12.', total_cost_usd: 1 })
+    await tick()
+    assert.deepEqual([t.cuts, t.ended, t.silent], [[], [['Task from Sam: one']], [KEY]])
+    t.s.runner.stop(KEY)
+  })
+  test("a process that dies after the stop does not mark the next request as stopped", async () => {
+    const { t, run } = await midTurn()
+    t.s.endOwnTurn(KEY, MATE)
+    run.end()
+    await tick(30)
+    const next = t.sdk.runs.at(-1)!
+    t.d.task(KEY, from(t, MATE, 'Task from Sam: two'), 1)
+    await tick()
+    next.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 1 })
+    await tick()
+    assert.deepEqual(t.cuts.map(x => x[1]), ['failed', 'failed'])
+    t.s.runner.stop(KEY)
+  })
+  test('an interrupt that fails leaves a later error reported as a failure', async () => {
+    const { t, run } = await midTurn(undefined, { interruptFails: true })
+    t.s.endOwnTurn(KEY, MATE)
+    await tick()
+    run.emit(stoppedResult)
+    await tick()
+    assert.deepEqual(t.cuts, [[['Task from Sam: one'], 'failed', undefined]])
+    t.s.runner.stop(KEY)
+  })
+  test("another person's message that Claude read in the stopped turn is reported failed, not stopped", async () => {
+    const { t, run } = await midTurn()
+    t.s.endOwnTurn(KEY, MATE)
+    t.d.task(KEY, from(t, OTHER, 'Task from Kim: two'), 1)
+    await tick()
+    run.emit({ type: 'command_lifecycle', command_uuid: run.uuids[1], state: 'completed' })
+    run.emit(stoppedResult)
+    await tick()
+    assert.deepEqual(t.cuts, [[['Task from Sam: one'], 'stopped', undefined], [['Task from Kim: two'], 'failed', undefined]])
+    t.s.runner.stop(KEY)
+  })
+  test('a turn stopped while it is rate limited is not sent again at the reset', async () => {
+    const { t, run } = await midTurn()
+    t.s.endOwnTurn(KEY, MATE)
+    run.emit({ ...stoppedResult, api_error_status: 429 })
+    await tick()
+    assert.deepEqual(t.turns.map(x => [x[1], x[2], x[3]]), [[['Task from Sam: one'], undefined, true]])
+    t.s.runner.stop(KEY)
+  })
 })

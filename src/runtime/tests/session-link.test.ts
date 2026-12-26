@@ -1,3 +1,4 @@
+import { MAX_ATTACHMENTS } from '../../core/app-contract.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
@@ -21,7 +22,7 @@ const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i
 test('kage config reload: the socket answers with what the hub did with the settings file', async t => {
   const d = new Dispatcher<ToSession>(
     { start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false },
-    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id1' },
+    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id1' },
   )
   const sock = join(mkdtempSync(join(tmpdir(), 'kage-link-')), 's.sock')
   const answers = [{ changed: ['KAGE_TEAMMATES: added UTEST0002'], restart: ['KAGE_NAME'], count: 1 }, { refused: 'KAGE_TEAMMATES has "priya"' }]
@@ -46,7 +47,7 @@ test('kage config reload: the socket answers with what the hub did with the sett
 test('the board says when the usage limit paused Kage, and carries the limit counts', async t => {
   const d = new Dispatcher<ToSession>(
     { start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false },
-    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id1' },
+    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id1' },
   )
   const sock = join(mkdtempSync(join(tmpdir(), 'kage-link-')), 's.sock')
   let paused: { until: number; held: number } | undefined = { until: 5000, held: 2 }
@@ -71,7 +72,7 @@ test('the board says when the usage limit paused Kage, and carries the limit cou
 test('kage restart and stop ask the hub to drain, and hear which threads they wait on', async t => {
   const d = new Dispatcher<ToSession>(
     { start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false },
-    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id1' },
+    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id1' },
   )
   const sock = join(mkdtempSync(join(tmpdir(), 'kage-link-')), 's.sock')
   const waits = [[{ key: 'C1:5.5', why: 'busy' }], []]
@@ -96,7 +97,7 @@ test('kage restart and stop ask the hub to drain, and hear which threads they wa
 test('kage stop <thread> asks the hub to end one session, after its turn or now', async t => {
   const d = new Dispatcher<ToSession>(
     { start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false },
-    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id1' },
+    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id1' },
   )
   const sock = join(mkdtempSync(join(tmpdir(), 'kage-link-')), 's.sock')
   const server = listenForSessions(sock, d, { ownerKey: KEY, mail: () => {}, wa: () => {}, voice: () => {}, sms: () => {}, gh: () => {}, failed: () => {}, schedules: { add: () => undefined, remove: () => {} }, end: (key, cut) => `${key} cut=${cut}` })
@@ -118,7 +119,7 @@ test('kage stop <thread> asks the hub to end one session, after its turn or now'
 test('the console lists, allows and denies relay threads, and a session cannot', async () => {
   const d = new Dispatcher<ToSession>(
     { start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false },
-    { max: 3, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id1' },
+    { max: 3, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id1' },
   )
   d.task('B', task('b'), 0)
   d.connect('B', () => {})
@@ -148,7 +149,7 @@ test('the console lists, allows and denies relay threads, and a session cannot',
 async function askHub(t: { after: (cleanup: () => void) => void }, type: string, callbacks: Partial<Parameters<typeof listenForSessions>[2]>, extra: object = {}) {
   const dispatcher = new Dispatcher<ToSession>(
     { start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false },
-    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id1' },
+    { max: 2, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id1' },
   )
   const sock = join(mkdtempSync(join(tmpdir(), 'kage-link-')), 's.sock')
   const server = listenForSessions(sock, dispatcher, { ownerKey: KEY, mail: () => {}, wa: () => {}, voice: () => {}, sms: () => {}, gh: () => {}, failed: () => {}, schedules: { add: () => undefined, remove: () => {} }, ...callbacks })
@@ -178,7 +179,8 @@ test('a threads question gets the saved thread rows', async t => {
 
 test('a waiting question gets the open asks', async t => {
   const rows = [{ when: '2026-11-28T03:00:00.000Z', place: '#test', thread: 'C0TEST1:2.2', what: 'Ship it?', link: 'https://x.test/a' }]
-  assert.deepEqual(await askHub(t, 'waiting', { waiting: () => rows }), { type: 'waiting', rows })
+  const handled = [{ ...rows[0]!, why: 'You replied in the thread', sure: false, handledAt: '2026-11-28T04:00:00.000Z' }]
+  assert.deepEqual(await askHub(t, 'waiting', { waiting: () => rows, handled: () => handled }), { type: 'waiting', rows, handled })
 })
 
 test('a jobs question gets the schedules and kagelets', async t => {
@@ -196,12 +198,13 @@ test('only a connected session acts as one: a holder or a socket with no hello g
   const stopped: string[] = [], removed: string[] = [], added: string[] = []
   const d = new Dispatcher<ToSession>(
     { start: () => {}, stop: k => stopped.push(k), lastActivity: () => 0, busy: () => false },
-    { max: 3, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id1', saved: { H: 'idH' } },
+    { max: 3, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id1', saved: { H: 'idH' } },
   )
   d.task('A', task('a'), 0)
   d.task('B', task('b'), 0)
   const sock = join(mkdtempSync(join(tmpdir(), 'kage-link-')), 's.sock')
-  const server = listenForSessions(sock, d, { ownerKey: KEY,
+  const noted: string[] = []
+  const server = listenForSessions(sock, d, { ownerKey: KEY, note: text => noted.push(text),
     mail: () => {}, wa: () => {}, voice: () => {}, sms: () => {}, gh: () => {}, failed: () => {},
     schedules: { add: (key, j) => { added.push(`${key} ${j.id}`); return undefined }, remove: (key, id) => { removed.push(`${key} ${id}`) } },
   })
@@ -225,7 +228,7 @@ test('only a connected session acts as one: a holder or a socket with no hello g
   holder.say({ type: 'board', ownerKey: KEY })
   holder.say({ type: 'callcode', ownerKey: KEY })
   const stranger = open()
-  stranger.say({ type: 'permission', id: 'p0' })
+  stranger.say({ type: 'permission', id: 'p0' }); stranger.say({ type: 'note', text: 'from nobody' })
   stranger.say({ type: 'unschedule', id: 'j1' })
   stranger.say({ type: 'schedule', id: 'j2', cron: '* * * * *', prompt: 'x' })
   await new Promise(r => setTimeout(r, 100))
@@ -240,13 +243,20 @@ test('only a connected session acts as one: a holder or a socket with no hello g
 
   const session = open()
   session.say({ type: 'hello', key: 'A', linkToken: linkToken(KEY, 'A') })
-  session.say({ type: 'permission', id: 'p1' })
+  session.say({ type: 'note', text: 'from the session' }); session.say({ type: 'permission', id: 'p1' })
   await until(() => d.verdict('p1', { type: 'verdict' } as unknown as ToSession))
   await until(() => session.got.length > 1)
   assert.deepEqual(session.got.map(l => JSON.parse(l).type), ['task', 'verdict'])
 
+  assert.deepEqual(noted, ['from the session'])
   const code = open()
   code.say({ type: 'callcode', ownerKey: KEY })
   await until(() => code.got.length > 0)
   assert.deepEqual(JSON.parse(code.got[0]!), { type: 'callcode', refused: 'voice is off' })
+})
+
+test('every file on a message reaches the chat, up to the most a person can attach', async t => {
+  const files = Array.from({ length: MAX_ATTACHMENTS }, (_, i) => `saved/${i}.png`), got: string[][] = []
+  await askHub(t, 'tell', { tell: (_key, _text, _where, saved) => { got.push(saved ?? []); return { ok: true } } }, { ownerKey: KEY, key: 'dm', text: 'look', files: files.join(',') })
+  assert.deepEqual(got, [files])
 })

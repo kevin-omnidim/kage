@@ -1,6 +1,6 @@
 {
   "name": "kage",
-  "version": "0.11.0",
+  "version": "0.14.0",
   "description": "Your own Claude Code, reachable from Slack, WhatsApp, email, phone calls, meetings and your browser. It works on your machine with your setup and answers where you asked.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
@@ -15,25 +15,28 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.339",
-    "@aws-sdk/client-s3": "3.1186.0",
-    "@aws-sdk/client-sesv2": "3.1186.0",
-    "@aws-sdk/client-sqs": "3.1186.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "@slack/socket-mode": "^3.2.0",
-    "@slack/web-api": "^8.6.0",
-    "mailauth": "8.2.0",
-    "mailparser": "3.15.2",
+    "@anthropic-ai/claude-agent-sdk": "0.3.356",
+    "@aws-sdk/client-s3": "3.1196.0",
+    "@aws-sdk/client-sesv2": "3.1196.0",
+    "@aws-sdk/client-sqs": "3.1196.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@slack/socket-mode": "^3.2.1",
+    "@slack/web-api": "^8.8.0",
+    "mailauth": "8.2.3",
+    "mailparser": "3.15.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/mailparser": "^3.10.0",
     "@types/node": "^26",
-    "typescript": "^7.0"
+    "typescript": "^7.1"
   },
   "overrides": {
     "joi": "18.3.2",
     "nodemailer": "10.3.1",
     "undici": "8.12.4"
+  },
+  "optionalDependencies": {
+    "sherpa-onnx-node": "2.0.4"
   }
 }

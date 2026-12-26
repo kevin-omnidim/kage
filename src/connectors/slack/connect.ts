@@ -1,9 +1,13 @@
 import { SocketModeClient, LogLevel } from '@slack/socket-mode'
 import type { WebClient } from '@slack/web-api'
 import { log, logger } from '../../runtime/log.ts'
+import { SLACK_API } from '../../runtime/config-files.ts'
 import { loopGuard } from '../../core/agents.ts'
-import { classify, DROPS, taskFrom, type Ids, quoteMessage } from '../../core/gate.ts'
-import { agentTag, filesTag, postText, typedByPerson, type SlackMessage } from '../../core/slack-message.ts'
+import { startOwnerOutbox } from './owner-outbox.ts'
+import { classify, DROPS, taskFrom, type Ids } from '../../core/gate.ts'
+import { slackSaid, typedByPerson, type SlackMessage } from '../../core/slack-message.ts'
+import { startCatchUp } from './catch-up.ts'
+import { isChannelPost, postOf, quoted } from './channel-post.ts'
 import type { SlackFile } from '../../core/slack-files.ts'
 import { saveFiles } from '../../runtime/slack-files.ts'
 import { filesFolderName, parseSessionKey, sessionKey, slackConversation, type Conversation, type Lane } from '../../core/conversations.ts'
@@ -23,27 +27,24 @@ import { emptyRoom } from '../../runtime/claude-once.ts'
 import type { Inbox, Saved } from '../../runtime/store.ts'
 import { channelHistory, type ChannelHistory, type ChannelPost } from '../../runtime/channel-watch.ts'
 import { ownerReplyAt } from '../../core/owner-profile.ts'
-import { noticeOf, ownerLines } from '../../core/messages.ts'
+import { ownerLines } from '../../core/messages.ts'
 import { seenUpTo, type SessionNow, type ThreadMark } from '../../core/thread-delta.ts'
 import { slackDirectory, type Directory } from './directory.ts'
 import { agentOf, taskText } from './task-text.ts'
-import { SEEN_REACTION } from '../../core/blocks.ts'
-
-const PICKED_UP = 'ninja'
-const WAITING = 'hourglass_flowing_sand'
-const FAILED = 'warning'
-const POST_SUBTYPES = new Set([undefined, 'bot_message', 'thread_broadcast', 'file_share'])
+import { FAILED, PICKED_UP, turnMarks } from './marks.ts'
 
 export type Hub = {
   deliver(c: Conversation, task: Task, place: string, lane?: Lane, by?: string): Delivery
   stop(c: Conversation, cut: boolean, by: string): string
   verdict(requestId: string, behavior: 'allow' | 'deny', always?: true): boolean
+  lateWords?(requestId: string): string | undefined
   status(): string
   dream?(): Promise<string | undefined>
   heard(m: { chat: string; thread?: string; quoted: string }): void
   sent?(kind: string, channel: string): void
   noted?(text: string): void
   ownerWrote?(chat: string, thread: string, text: string): void
+  ownerAnswered?(chat: string, thread: string): void
   ownerSpoke?(at: number): void
   mention?(e: MentionEvent): void
   threadVerdict?(chat: string, thread: string, text: string, tagged?: boolean): 'allow' | 'deny' | undefined
@@ -52,6 +53,7 @@ export type Hub = {
   channelPost?(post: ChannelPost): void
   channelCatchUp?(history: ChannelHistory): void
   channelGap?(): void
+  sessionThreads?(chat: string): string[]
   posted(): string
   sessionOf?(c: Conversation, lane: Lane): SessionNow | undefined
 } & Inbox
@@ -76,6 +78,7 @@ type Slack = {
   notifyOwner(text: string, noted?: boolean): Promise<boolean>
   replaying: Set<string>
   loops: ReturnType<typeof loopGuard>
+  marks: ReturnType<typeof turnMarks>
   afk?: ReturnType<typeof startAfk>
   follow?: ReturnType<typeof startFollows>
 }
@@ -95,21 +98,23 @@ export async function intake(m: SlackMessage, ack: () => Promise<void>, hub: Pic
   if (fresh) await hear(m, source ?? '')
 }
 
+export type SlackLink = Awaited<ReturnType<typeof connectSlack>>
+
 export async function connectSlack(o: Options) {
   const { bot, user } = o
   const { ids, botUser } = await slackIds(o)
   const dir = slackDirectory(user, ids, o.title)
   const ownerName = (await dir.nameOf(ids.owner)).split(' ')[0] || 'the owner'
+  const react: Slack['react'] = (channel, ts, name) => (channel === ids.botDm ? bot : user).reactions.add({ channel, timestamp: ts, name }).then(() => true, () => false)
+  const unreact: Slack['unreact'] = (channel, ts, name) => void (channel === ids.botDm ? bot : user).reactions.remove({ channel, timestamp: ts, name }).catch(e => { if (e?.data?.error !== 'no_reaction') log('could not remove a reaction', channel, e?.data?.error ?? e) })
   const k: Slack = {
     alert: alertWaker(o.alerts, log), o, ids, bot, user, dir, ownerName, replaying: new Set(), loops: loopGuard({ perWindow: 20, windowMs: 60_000, hops: 4 }),
-    react: (channel, ts, name) => (channel === ids.botDm ? bot : user).reactions.add({ channel, timestamp: ts, name }).then(() => true, () => false),
-    unreact: (channel, ts, name) => void (channel === ids.botDm ? bot : user).reactions.remove({ channel, timestamp: ts, name }).catch(() => {}),
-    notifyOwner: (text, noted = true) => { if (noted) o.hub.noted?.(text); return bot.chat.postMessage({ channel: ids.botDm, text }).then(() => { o.hub.sent?.(`notice:${noticeOf(text)}`, ids.botDm); return true }, e => (log('owner DM failed', e?.data?.error ?? e), false)) },
+    react, unreact, marks: turnMarks(react, unreact),
+    notifyOwner: startOwnerOutbox({ bot, dm: ids.botDm, saved: o.saved, hub: o.hub }),
   }
   k.afk = o.afk && startAfk({ dir: o.dir, title: o.title, ownerName, ids, bot, user, ...o.afk, notify: k.notifyOwner, contextOf: async m => (await dir.contextOf(m)).text, placeOf: dir.placeOf, nameOf: dir.nameOf, handOff: (m, brief) => awayHandOff(k, m, brief) })
   k.follow = o.follow && startFollows({ ...o.follow, dir: o.dir, userToken: o.userToken, ownerName, ids, user, people: dir, deliver: o.hub.deliver, notify: k.notifyOwner })
-  const failed = (task: Task) => k.react(task.origin.channel, task.origin.ts, FAILED)
-  const seen = (task: Task) => { k.unreact(task.origin.channel, task.origin.ts, PICKED_UP); void k.react(task.origin.channel, task.origin.ts, SEEN_REACTION) }
+  const { failed, seen, cut, stopped, delivered } = k.marks
   const { transport, hear } = slackIntake(k, failed)
   const replay = async (source: string, payload: string) => {
     const m = JSON.parse(payload) as SlackMessage
@@ -118,15 +123,15 @@ export async function connectSlack(o: Options) {
   }
   const allow = (l: { teammates: string[]; trusted: string[]; apps: string[] }) => { ids.teammates = l.teammates; ids.trusted = l.trusted; ids.apps = l.apps }
   const { placeOf, nameOf, knownNames, nameMap } = dir
-  return { ids, ownerName, botUser, transport, failed, seen, notifyOwner: k.notifyOwner, placeOf, nameOf, knownNames, nameMap, afk: k.afk, follow: k.follow, replay, allow, say: sayAsOwner({ user, ids, hub: o.hub, hear }), start: () => transport.start() }
+  return { ids, ownerName, botUser, transport, failed, seen, cut, stopped, delivered, notifyOwner: k.notifyOwner, placeOf, nameOf, knownNames, nameMap, afk: k.afk, follow: k.follow, replay, allow, say: sayAsOwner({ user, ids, hub: o.hub, hear }), start: () => transport.start() }
 }
 
 async function slackIds(o: Options) {
   const me = await o.user.auth.test()
   const botAuth = await o.bot.auth.test()
   if (me.team_id !== botAuth.team_id) {
-    log(`user token is for workspace ${me.team_id}, bot token for ${botAuth.team_id}; refusing to start`)
-    process.exit(1)
+    log(`user token is for workspace ${me.team_id}, bot token for ${botAuth.team_id}`)
+    throw Object.assign(new Error('the user token and the bot token are for different Slack workspaces'), { data: { error: 'workspace_mismatch' } })
   }
   const dm = await o.bot.conversations.open({ users: me.user_id! })
   const ids: Ids = { owner: me.user_id!, bot: botAuth.user_id!, botDm: dm.channel!.id!, name: o.name, teammates: o.teammates, trusted: o.trusted ?? [], apps: o.apps, team: me.team_id! }
@@ -136,7 +141,7 @@ async function slackIds(o: Options) {
 function slackIntake(k: Slack, failed: (task: Task) => Promise<boolean>) {
   const { o, ids } = k
   const queue = new Map<string, Promise<void>>()
-  const socket = o.http ? undefined : new SocketModeClient({ appToken: o.appToken ?? '', logger, logLevel: LogLevel.WARN })
+  const socket = o.http ? undefined : new SocketModeClient({ appToken: o.appToken ?? '', logger, logLevel: LogLevel.WARN, clientOptions: { slackApiUrl: `${SLACK_API}/` } })
   const transport: SlackIntake = socket ?? slackHttp(o.http!)
   transport.on('app_mention', async ({ ack }: { ack: () => Promise<void> }) => { await ack() })
   async function hear(m: SlackMessage, source: string) {
@@ -147,24 +152,15 @@ function slackIntake(k: Slack, failed: (task: Task) => Promise<boolean>) {
     if (source) o.hub.handled(source)
     if (queue.get(key) === next) queue.delete(key)
   }
+  const missed = startCatchUp({ saved: o.saved, hub: o.hub, bot: k.bot, user: k.user, ids, notify: k.notifyOwner, card: m => cardOf(k, m), run: m => intake(m, async () => {}, o.hub, hear) })
   transport.on('message', ({ event, ack }: { event: SlackMessage; ack: () => Promise<void> }) => intake(event, ack, o.hub, hear))
-  if (socket) keepSocketUp(socket, { dir: o.dir, name: o.name, gap: () => o.hub.channelGap?.(), notifyOwner: k.notifyOwner })
+  if (socket) keepSocketUp(socket, { dir: o.dir, name: o.name, gap: () => { o.hub.channelGap?.(); missed.lost() }, notifyOwner: k.notifyOwner })
   else transport.on('connected', () => writeSlackStatus(o, 'connected'))
+  transport.on('connected', () => missed.connected())
   transport.on('connected', () => o.hub.channelCatchUp?.(channelHistory(a => o.user.conversations.history(a), o.catchUpMax?.() ?? 1000,
     (m, channel) => { const x = { ...(m as object), channel } as SlackMessage; return isChannelPost(k, x) ? [postOf(k, x)] : [] })))
   return { transport, hear }
 }
-
-const quoted = (k: Slack, m: SlackMessage, text?: string) =>
-  quoteMessage({ user: m.user, ts: m.ts, text, client_msg_id: m.client_msg_id, blocks: (m as { blocks?: { block_id?: string }[] }).blocks }, k.ids.owner, { bot: k.ids.bot, title: k.o.title })
-
-const postOf = (k: Slack, m: SlackMessage): ChannelPost => ({
-  channel: m.channel, ts: m.ts, ...(m.user && { user: m.user }), ...(m.app_id && { app_id: m.app_id }), ...((m.bot_id || m.app_id) && { bot: true }), text: postText(m),
-  quoted: quoted(k, m, postText(m) + filesTag(m)),
-})
-
-const isChannelPost = ({ ids }: Slack, m: SlackMessage) => !!m.channel && !m.channel.startsWith('D') && m.channel_type !== 'im' && m.channel_type !== 'mpim' && m.user !== ids.bot && POST_SUBTYPES.has(m.subtype)
-  && !agentTag(ids.bot, ids.name).test(m.text ?? '')
 
 function cardOf({ o, ids }: Slack, m: SlackMessage): string | undefined {
   if (m.channel !== ids.botDm || m.user !== ids.owner || !m.thread_ts || m.thread_ts === m.ts) return undefined
@@ -215,7 +211,7 @@ function control(k: Slack, m: SlackMessage, t: Control) {
   if (t.kind === 'verdict') {
     if (o.hub.verdict(t.request_id, t.behavior, t.always)) return void k.react(m.channel, m.ts, t.behavior === 'allow' ? 'white_check_mark' : 'x')
     log('no running session asked for', t.request_id)
-    return void underCard(`Request \`${t.request_id}\` is no longer waiting (its session ended or it was already answered). Tag the original thread again to redo it.`)
+    return void underCard(o.hub.lateWords?.(t.request_id) ?? `Request \`${t.request_id}\` is no longer waiting (its session ended or it was already answered). Tag the original thread again to redo it.`)
   }
   if (t.kind === 'card') return void underCard(`Reply \`yes\` or \`no\` here to answer this request.`)
   if (t.kind === 'inbox') {
@@ -316,14 +312,17 @@ async function deliverTask(k: Slack, m: SlackMessage, t: TaskTrigger, pickedUp?:
     origin: { channel: m.channel, ts: m.ts, ...(m.thread_ts && m.thread_ts !== m.ts && { thread: m.thread_ts }) },
     ...(agent && { agent: { app: agent.app, ...(agent.tag && { tag: agent.tag }), ...(agent.person && { person: agent.person }) } }),
     ...(trusted && { trusted: person }),
+    ...(!agent && m.user && { from: m.user }),
     ...(since && session && { deltaOf: session.id }),
     ...(markKey && { threadMark: markKey }),
     ...(spoken && { asOwner: spoken }),
+    ...(m.user === ids.owner && !agent && { said: slackSaid(m.text ?? '', { id: ids.bot, name: ids.name }) }),
   })
   const r = asked
     ? o.hub.deliver(asked, task, place)
     : o.hub.deliver(conv, task, t.side ? `${place} (side)` : place, t.side ? `side-${m.ts}` : 'main', m.user)
-  if (r === 'queued' || r === 'held') k.react(m.channel, m.ts, WAITING)
-  else if (r === 'sent' && k.replaying.has(m.ts)) k.unreact(m.channel, m.ts, WAITING)
+  if (r === 'queued' || r === 'held') k.marks.queued(m.channel, m.ts)
+  else if (r === 'sent' && k.replaying.has(m.ts)) k.marks.started(m.channel, m.ts)
+  else if (k.replaying.has(m.ts)) k.marks.expect(m.channel, m.ts)
   return r === 'failed' ? task : undefined
 }

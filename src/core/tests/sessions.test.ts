@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import { Dispatcher, mixRunners, startFailedNote, type Runner } from '../sessions.ts'
 
 describe('one Claude session per thread', () => {
-  function setup(o: { max?: number; saved?: Record<string, string>; busyThrows?: boolean } = {}) {
+  function setup(o: { max?: number; saved?: Record<string, string>; busyThrows?: boolean; stale?: (key: string, id: string) => boolean; onHeld?: (key: string) => void } = {}) {
     const started: [string, string][] = []
     const reached: [string, string][] = []
     const stopped: string[] = []
     const activity = new Map<string, number>()
     const busy = new Set<string>()
     const watching = new Set<string>()
+    const behind = new Set<string>()
     const broken = new Set<string>()
     const panes = new Set<string>()
     const accepted: [string, string][] = []
@@ -19,14 +20,64 @@ describe('one Claude session per thread', () => {
         start: (k, id) => { if (broken.has(k)) throw new Error('tmux failed'); started.push([k, id]) },
         stop: k => stopped.push(k),
         lastActivity: k => activity.get(k) ?? 0,
-        busy: k => { if (o.busyThrows) throw new Error('tmux capture failed'); return busy.has(k) || (watching.has(k) ? 'watching' : false) },
+        busy: k => { if (o.busyThrows) throw new Error('tmux capture failed'); return busy.has(k) || (watching.has(k) ? 'watching' : behind.has(k) ? 'background' : false) },
         outlivesHub: k => panes.has(k),
       },
-      { max: o.max ?? 2, idleMs: 1000, connectMs: 100, evictMs: 300, newId: () => `id${++n}`, saved: o.saved, onSent: (k, m) => reached.push([k, m]), onAccepted: (k, m) => accepted.push([k, m]) },
+      { max: o.max ?? 2, idleMs: 1000, connectMs: 100, evictMs: 300, newId: () => `id${++n}`, saved: o.saved, stale: o.stale ?? (() => false), onHeld: o.onHeld ?? (() => {}), onSent: (k, m) => reached.push([k, m]), onAccepted: (k, m) => accepted.push([k, m]) },
     )
     const inbox = (k: string) => { const got: string[] = []; d.connect(k, m => got.push(m)); return got }
-    return { d, started, stopped, activity, busy, watching, broken, panes, inbox, reached, accepted }
+    return { d, started, stopped, activity, busy, watching, behind, broken, panes, inbox, reached, accepted }
   }
+
+  test('a session that must not go on gives way to one new session, asleep, open or after a terminal, and the task still arrives', () => {
+    const old = new Set(['old']), held: string[] = []
+    const { d, started, stopped, inbox } = setup({ saved: { A: 'old', B: 'kept' }, stale: (_k, id) => old.has(id), onHeld: k => held.push(k) })
+    assert.equal(d.resumable('A'), undefined)
+    assert.equal(d.resumable('B'), 'kept')
+    d.task('A', 'a1', 0)
+    d.task('B', 'b1', 0)
+    assert.deepEqual(started, [['A', 'id1'], ['B', 'kept']])
+    assert.deepEqual(inbox('A'), ['a1'])
+    d.task('A', 'a2', 1)
+    assert.equal(started.length, 2)
+    old.add('id1')
+    d.task('A', 'a3', 2)
+    assert.deepEqual([stopped, started.at(-1)], [['A'], ['A', 'id2']])
+    assert.deepEqual(inbox('A'), ['a3'])
+    assert.deepEqual(d.hold('A'), { id: 'id2' })
+    assert.deepEqual(held, ['A'])
+    old.add('id2')
+    d.task('A', 'a4', 3)
+    d.release('A', 4)
+    assert.deepEqual(started.at(-1), ['A', 'id3'])
+    assert.deepEqual(inbox('A'), ['a4'])
+  })
+
+  test('a queued thread that starts on a follow-up is not started a second time by the sweep', () => {
+    const { d, started } = setup({ max: 1 })
+    d.task('A', 'a', 0)
+    assert.equal(d.task('E', 'e1', 0), 'queued')
+    d.endThread('A', true)
+    assert.equal(d.task('E', 'e2', 10), 'starting')
+    assert.deepEqual(d.status(10).waiting, [])
+    d.sweep(20)
+    assert.deepEqual(started.map(([k]) => k), ['A', 'E'])
+  })
+
+  test('a session with work behind it is never closed for a slot or for being idle, and holds a restart, while new messages and jobs treat it as free', () => {
+    const { d, inbox, behind, stopped, busy } = setup({ max: 1 })
+    d.task('A', 'a', 0); inbox('A'); behind.add('A')
+    assert.equal(d.task('B', 'b', 10_000), 'queued')
+    d.sweep(20_000)
+    assert.deepEqual(stopped, [])
+    assert.deepEqual(d.unquiet(20_000).map(u => u.why), ['watching', 'waiting for a slot'])
+    assert.equal(d.status(20_000).live[0]!.state, 'watching')
+    assert.equal(d.ready('A'), 'ready')
+    assert.equal(d.hasBackground('A'), true)
+    assert.deepEqual(d.stop('A', 20_000), { refused: 'busy' })
+    assert.deepEqual(d.endThread('A', false), { ok: true, dropped: [] })
+    assert.deepEqual([stopped, busy.size], [['A'], 0])
+  })
 
   test('onAccepted names a message the moment the hub takes it, even one that waits for a slot, and never one that failed to start', () => {
     const { d, accepted, reached, broken } = setup({ max: 1 })
@@ -585,7 +636,7 @@ describe('switching runtime without closing the panes that run', () => {
 })
 
 test('ending a thread hands back the tasks it still held for a session that had not read them', () => {
-  const d = new Dispatcher<string>({ start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false }, { max: 1, idleMs: 9e9, connectMs: 9e9, evictMs: 0, newId: () => 'id' })
+  const d = new Dispatcher<string>({ start: () => {}, stop: () => {}, lastActivity: () => 0, busy: () => false }, { max: 1, idleMs: 9e9, connectMs: 9e9, evictMs: 0, stale: () => false, onHeld: () => {}, newId: () => 'id' })
   d.task('A', 'one', 0)
   d.task('A', 'two', 1)
   assert.deepEqual(d.end('A'), ['one', 'two'])

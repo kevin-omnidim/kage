@@ -1,3 +1,4 @@
+import { TALK_FOLDER, TALK_HOST, TALK_LANGUAGE, TALK_VOICES } from './talk-options.ts'
 import { z } from 'zod'
 import { validName } from './gate.ts'
 import { appEntry, validUserId, type Entry } from './registry.ts'
@@ -26,6 +27,12 @@ const teammatesFrom = (p: Parts): Teammate[] | undefined => {
   const all = [...(p.user ?? []).map(user => ({ user, ...(p.trusted?.includes(user) && { trusted: true as const }) })), ...(p.email ?? []).map(email => ({ email }))]
   return all.length ? all : undefined
 }
+const withoutTalkSpeed = (talk: unknown) => {
+  if (typeof talk !== 'object' || talk === null || Array.isArray(talk)) return talk
+  const { speed: _speed, fastModel: _fastModel, ...kept } = talk as Record<string, unknown>
+  return kept
+}
+
 export const Config = z.strictObject({
   version: z.literal(1),
   name: z.string().optional(),
@@ -57,6 +64,7 @@ export const Config = z.strictObject({
   telemetry: z.strictObject({ on: yes, endpoint: text }).optional(),
   screen: z.strictObject({ shotLongSide: count, lookElements: count }).optional(),
   app: z.strictObject({ port: count, notifications: yes }).optional(),
+  talk: z.preprocess(withoutTalkSpeed, z.strictObject({ on: yes, voice: z.enum(TALK_VOICES).optional(), host: z.string().regex(TALK_HOST).nullable().optional(), folder: z.string().regex(TALK_FOLDER).optional(), language: z.string().regex(TALK_LANGUAGE).optional(), model: text, perHour: count, keepWarm: count })).optional(),
   top: z.strictObject({ threadCostBar: money }).optional(), trust: z.strictObject({ mode: z.enum(['off', 'shadow', 'on']).optional(), steps: z.enum(['off', 'shadow', 'on']).optional() }).optional(),
   slack: z.strictObject({ transport: z.enum(['auto', 'socket', 'http']).optional(), publicUrl: z.string().regex(/^https:\/\/\S+$/).nullable().optional() }).optional(),
   tunnel: z.strictObject({ provider: z.enum(['tailscale', 'off']).optional(), targets: strings }).optional(),
@@ -94,7 +102,7 @@ export const SecretsFile = secretsOf(z.union([z.string(), z.strictObject({ comma
 export type SecretsFile = z.infer<typeof SecretsFile>
 
 type Agent = { app: string; owner?: string; tag?: string }
-const agentLine = (a: Agent) => [a.app, a.owner, a.tag].filter(x => x !== undefined).join(':')
+export const agentLine = (a: Agent) => [a.app, a.owner, a.tag].filter(x => x !== undefined).join(':')
 
 type Codec = { read: (v: string) => unknown; write: (x: any) => string }
 const str: Codec = { read: v => v, write: String }
@@ -165,6 +173,7 @@ export const KEYS: Row[] = [
   R('KAGE_SMS_PER_HOUR', 'connectors.sms.perHour', int), R('KAGE_SMS_PER_MINUTE', 'connectors.sms.perMinute', int), R('KAGE_SMS_PUBLIC_URL', 'connectors.sms.publicUrl'),
   R('KAGE_SMS_ACCOUNT_SID', 'connectors.sms.accountSid'), R('KAGE_SMS_TELNYX_PUBLIC_KEY', 'connectors.sms.telnyxPublicKey'),
   R('KAGE_APP_PORT', 'app.port', int), R('KAGE_APP_NOTIFICATIONS', 'app.notifications', onoff),
+  R('KAGE_TALK', 'talk.on', onoff), R('KAGE_TALK_VOICE', 'talk.voice'), R('KAGE_TALK_HOST', 'talk.host'), R('KAGE_TALK_FOLDER', 'talk.folder'), R('KAGE_TALK_LANGUAGE', 'talk.language'), R('KAGE_TALK_MODEL', 'talk.model'), R('KAGE_TALK_PER_HOUR', 'talk.perHour', int), R('KAGE_TALK_KEEP_WARM', 'talk.keepWarm', int),
   R('KAGE_COMMANDS', 'connectors.commands', commands),
   R('SLACK_APP_TOKEN', 'slack.app', str, true), R('SLACK_USER_TOKEN', 'slack.user', str, true), R('SLACK_BOT_TOKEN', 'slack.bot', str, true), R('SLACK_SIGNING_SECRET', 'slack.signing', str, true),
   R('KAGE_WEB', 'connectors.web.on', onoff), R('KAGE_WEB_PORT', 'connectors.web.port', int), R('KAGE_WEB_PER_HOUR', 'connectors.web.perHour', int), R('KAGE_WEB_TOKEN', 'webToken', str, true),
@@ -232,7 +241,7 @@ const leaves = (o: unknown, prefix: string, out: Map<string, string>) => {
   if (o !== null && typeof o === 'object' && !Array.isArray(o) && prefix !== 'people.agents') for (const [k, v] of Object.entries(o)) leaves(v, prefix ? `${prefix}.${k}` : k, out)
   else out.set(prefix, JSON.stringify(o))
 }
-const UNREAD_BY_HUB = /^secrets\.githubToken$/
+const UNREAD_BY_HUB = /^(secrets\.githubToken$|talk\.)/
 export function diff(before: { config: Config; secrets: Secrets }, after: { config: Config; secrets: Secrets }): { live: string[]; restart: string[] } {
   const a = new Map<string, string>(), b = new Map<string, string>()
   for (const [side, m] of [[before, a], [after, b]] as const) { leaves(side.config, '', m); leaves(side.secrets, 'secrets', m) }
@@ -273,17 +282,16 @@ export function badValue(c: Config): string | undefined {
   const hook = c.tripwires?.hookPort
   if (hook && !(Number.isInteger(hook) && hook >= 1024 && hook <= 65535)) return 'tripwires.hookPort must be 0 (off) or a port from 1024 to 65535'
 }
-export function checkSettings(c: Config, s: Secrets): { name: string; teammates: string[]; trusted: string[]; emails: string[]; apps: string[]; slack: boolean } | { error: string } {
-  const webOnly = !s.slack?.user && !s.slack?.bot && !s.slack?.app && !!s.webToken && !!c.connectors?.web?.port && c.connectors.web.on !== false
-  if (!webOnly) for (const k of ['user', 'bot', slackTransport({ config: c, secrets: s }) === 'http' ? 'signing' : 'app'] as const) if (!s.slack?.[k]) return { error: `slack.${k} is missing in secrets.json` }
+export function checkSettings(c: Config, s: Secrets, slack: 'required' | 'optional' = 'required'): { name: string; teammates: string[]; trusted: string[]; emails: string[]; apps: string[] } | { error: string } {
+  if (slack === 'required') for (const k of ['user', 'bot', slackTransport({ config: c, secrets: s }) === 'http' ? 'signing' : 'app'] as const) if (!s.slack?.[k]) return { error: `slack.${k} is missing in secrets.json` }
   const bad = badValue(c)
   if (bad) return { error: bad }
   const name = (c.name || 'kage').toLowerCase()
   if (!validName(name)) return { error: `name "${name}" must be a short lowercase word (letters, digits, dashes)` }
-  return { name, teammates: partOf(c, 'user') ?? [], trusted: partOf(c, 'trusted') ?? [], emails: partOf(c, 'email') ?? [], apps: (c.people?.agents ?? []).map(agentLine), slack: !webOnly }
+  return { name, teammates: partOf(c, 'user') ?? [], trusted: partOf(c, 'trusted') ?? [], emails: partOf(c, 'email') ?? [], apps: (c.people?.agents ?? []).map(agentLine) }
 }
 
-const SAFE = [/^kagelets\.(max|dailyUsd|totalDailyUsd|chainUsd|needsPerDay|askRunsPerHour|notesKept|noteChars|measureMinutes|trendRuns|turnStallMinutes|incidentsPerHour)$/, /^waiting\.expireHours$/, /^jobs\.dailyUsd$/, /^report\.perDay$/, /^top\.threadCostBar$/, /^afk\.(on|model)$/, /^harness\.(jobModel|jobFreshEvery|jobCarry|jobCarryChars|rotateTokens|compactTokens|jobLaneDefault|jobCatchUpHours|jobCatchUpStaggerSeconds)$/, /^jev\.(threshold|model|ackWords)$/, /^tripwires\.(timeoutSec|maxKb|failPing|patternMax|lineMax|maxPosts|catchUpMax|seenMax|hookPerHour|swapAfter|shadowWindowMin|swapUndoDays)$/,
+const SAFE = [/^talk\.(on|voice|language|perHour|keepWarm)$/, /^app\.notifications$/, /^kagelets\.(max|dailyUsd|totalDailyUsd|chainUsd|needsPerDay|askRunsPerHour|notesKept|noteChars|measureMinutes|trendRuns|turnStallMinutes|incidentsPerHour)$/, /^waiting\.expireHours$/, /^jobs\.dailyUsd$/, /^report\.perDay$/, /^top\.threadCostBar$/, /^afk\.(on|model)$/, /^harness\.(jobModel|jobFreshEvery|jobCarry|jobCarryChars|rotateTokens|compactTokens|jobLaneDefault|jobCatchUpHours|jobCatchUpStaggerSeconds)$/, /^jev\.(threshold|model|ackWords)$/, /^tripwires\.(timeoutSec|maxKb|failPing|patternMax|lineMax|maxPosts|catchUpMax|seenMax|hookPerHour|swapAfter|shadowWindowMin|swapUndoDays)$/,
   /^connectors\.(voice|siri|github|meeting|browser|whatsapp|sms)\.(port|max|perHour|hookPort)$/, /^connectors\.siri\.waitSeconds$/, /^connectors\.sms\.perMinute$/, /^connectors\.whatsapp\.(model|checkMinutes)$/]
 export function settingTier(key: string): 'safe' | 'power' | 'never' {
   const parts = key.split('.')

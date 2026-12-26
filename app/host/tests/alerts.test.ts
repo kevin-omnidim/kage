@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askToNotify, notify, notifyPermission, testNotify } from '../alerts.ts';
+import { askToNotify, notify, notifyPermission, testNotify, type Banner } from '../alerts.ts';
+
+const banner = (title: string, open?: string): Banner => ({ title, body: 'body', sound: false, buttons: [], threadId: open ?? 'kage', ...(open && { open }) });
 
 test('the Mac test uses the native bridge even without web notifications and regular alerts wait for background', async () => {
   const sent: unknown[] = [];
@@ -12,11 +14,15 @@ test('the Mac test uses the native bridge even without web notifications and reg
   });
   assert.equal(notifyPermission(), 'native');
   await testNotify();
-  notify('title', 'body', 'dm');
+  notify(banner('title', 'dm'));
   assert.equal(sent.length, 1);
+  notify(banner('reply', 'dm'), 'dm');
+  assert.equal(sent.length, 1);
+  notify(banner('reply', 'dm'), 'mac:other');
+  assert.deepEqual(sent.pop(), ['alert', { plan: banner('reply', 'dm') }]);
   focused = false;
-  notify('title', 'body', 'dm');
-  assert.deepEqual(sent[1], ['alert', { title: 'title', body: 'body', key: 'dm' }]);
+  notify(banner('title', 'dm'));
+  assert.deepEqual(sent[1], ['alert', { plan: banner('title', 'dm') }]);
 });
 
 test('the browser respects permission and a click opens the intended chat', async () => {
@@ -33,11 +39,11 @@ test('the browser respects permission and a click opens the intended chat', asyn
     document: { hasFocus: () => false }, Notification: BrowserNotice,
   });
   assert.equal(await askToNotify(), false);
-  notify('title', 'body');
+  notify(banner('title'));
   assert.equal(sent.length, 0);
   BrowserNotice.permission = 'granted';
   assert.equal(await askToNotify(), true);
-  notify('title', 'body', 'mac:test');
+  notify(banner('title', 'mac:test'));
   sent[0]!.onclick?.();
   assert.deepEqual(clicks, ['focus', 'mac:test']);
 });
@@ -58,3 +64,41 @@ test('the welcome test sends one banner after browser permission and none on den
   assert.equal(await requestTest(), false)
   assert.equal(sent, 1)
 })
+
+test('native setup reads without prompting, requests only on click and checks permission before a banner', async () => {
+  const { notificationStatus, openNotificationSettings, requestTest } = await import('../alerts.ts')
+  const calls: string[] = []
+  let state = 'denied'
+  Object.assign(globalThis, { window: { __TAURI__: { core: { invoke: async (cmd: string, args: { request?: boolean }) => {
+    calls.push(args.request ? 'prompt' : cmd)
+    return state
+  } } } } })
+  assert.equal(await notificationStatus(), 'denied')
+  assert.equal(await requestTest(), false)
+  assert.equal(await openNotificationSettings(), true)
+  state = 'granted'
+  assert.equal(await requestTest(), true)
+  assert.deepEqual(calls, ['notification_status', 'prompt', 'notification_settings', 'prompt', 'alert'])
+})
+
+test('the test banner speaks as the name the assistant was given', async () => {
+  const { requestTest } = await import('../alerts.ts')
+  const sent: { title: string; body: string }[] = []
+  class Notice {
+    static permission = 'granted'
+    constructor(title: string, o: { body: string }) { sent.push({ title, body: o.body }) }
+  }
+  Object.assign(globalThis, { window: {}, Notification: Notice })
+  await requestTest('sol')
+  assert.deepEqual(sent, [{ title: 'Test from sol', body: 'sol tells you like this when it needs you.' }])
+})
+
+test('where the page has a service worker, the notification goes through it, because a phone refuses the other way', async () => {
+  const shown: unknown[] = [];
+  class Phone { static permission = 'granted'; constructor() { throw new TypeError('Illegal constructor'); } }
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker: { getRegistration: async () => ({ active: {}, showNotification: async (...a: unknown[]) => { shown.push(a); } }) } } });
+  Object.assign(globalThis, { window: {}, Notification: Phone });
+  try { assert.equal(await testNotify(), true); } finally { if (had) Object.defineProperty(globalThis, 'navigator', had); }
+  assert.deepEqual(shown, [['Test from Kage', { body: 'Kage tells you like this when it needs you.', tag: 'kage', silent: true, data: { open: undefined } }]]);
+});

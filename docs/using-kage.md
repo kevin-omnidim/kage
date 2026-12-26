@@ -8,7 +8,7 @@ This page holds the manual setup, the commands, the kagelet rules, the security 
 |---|---|
 | macOS or Linux, Node 22.18 or newer | Kage runs TypeScript directly on Node. macOS (launchd) or Linux (systemd) keeps it running. `tmux` only for tmux panes. |
 | A recent [Claude Code](https://code.claude.com/docs/en/quickstart), logged in with a claude.ai account | Each thread is a normal Claude Code session with your settings, skills, tools and logins. |
-| Permission to create an app in your Slack workspace | If your workspace restricts apps, an admin approves it once. |
+| Permission to create an app in your Slack workspace, only if you want Slack | If your workspace restricts apps, an admin approves it once. |
 
 ## Set it up by hand (about 5 minutes)
 
@@ -23,6 +23,15 @@ This page holds the manual setup, the commands, the kagelet rules, the security 
 5. Under **Install App**, click **Install to Workspace**, allow it, and copy both tokens: User OAuth (`xoxp-...`) and Bot (`xoxb-...`).
 6. Paste the three tokens into the setup script. It checks each one with Slack and saves them to `~/.config/kage/secrets.json`, readable only by you.
 7. The setup starts Kage and waits for it to connect to Slack. When it says `Connected`, tag `@kage` in any thread. If it does not connect, run `kage doctor`: it names the fix.
+
+## Use it without Slack
+
+Kage runs with no Slack. At the Slack step of the setup, press `s`. Then run `kage app` and write in the main chat.
+
+- Answers, approval cards, questions, automations and reminders show in the app.
+- Kage cannot read or post in Slack, so the Slack tools and `kage say` are off.
+- To add Slack later, run `kage setup` again. Your main chat, open questions and jobs stay.
+- If Slack refuses a token, Kage runs without Slack and shows the reason in the app and in `kage doctor`.
 
 ## Start it
 
@@ -48,7 +57,7 @@ The first start installs the Agent SDK and turns on the service: macOS or Linux 
 | See what each thread spent | `kage cost`, or `kage cost 7` for a week |
 | Undo the weekly memory tidy | `kage dream undo` |
 | Pick up a changed setting | `kage config reload` for who may tag Kage: no session is cut. `kage restart` for any other setting. |
-| Stop one thread | `kage thread stop <place or link>`, or `@kage stop` in the thread. It ends after its turn, or at once with `--now` (`stop now` in Slack). Its schedules keep running. |
+| Stop one thread | `kage thread stop <place or link>`, or `@kage stop` in the thread. It ends after its turn, or at once with `--now` (`stop now` in Slack). Its schedules keep running. A teammate who did not start the thread can end their own running request with `stop now`, when that run holds nobody else's request. |
 | Put a thread away | `kage thread archive <place or link>` ends its session and hides it from `kage thread list`. `kage thread restore` brings it back with its history, and `kage thread delete` forgets an archived thread for good. The main chat cannot be archived or deleted. `rename`, `pin` and `mute` set a title, a pin and a mute that the Kage app shows too. |
 | Stop it | `kage stop`. New messages wait, and it stops once every running turn ends, naming each thread it waits on. `--cut-running` stops now. It stays down until `kage start`. Each thread resumes its conversation on its next tag. |
 | Stop it starting by itself | `kage service off`. `kage service on` turns it back on. |
@@ -84,7 +93,7 @@ Kagelets are Kage's teammates, so Kage approves their tools for you, by tier. Th
 | write | Every MCP tool not in act, reading ones too (Gmail search, a Notion page read): an MCP tool's reach is its server's, whatever its name says | You, on a card, the first time a kagelet asks for that tool. Your yes stands for every later kagelet that asks for the same tool, and your daily note lists each grant it covers. |
 | act | Prod, money, customers, access changes and deletes (`delete`, `refund`, `execute_sql`, `invite`, `customers` in the name), and every file, shell or agent tool on its own | Never a kagelet's. A file that names one shows as broken in `kage top`, with the reason. The kagelet says what it needs, and Kage asks you each time. |
 
-A kagelet gets a file, shell or agent tool only with `tools: all`, on your card for that kagelet alone (it never stands for another). Its runs then always use the OS sandbox: its shell cannot read your tokens, change the settings, its own `job.md` or Kage's code, or open Kage's local sockets. On macOS, gpg and the ssh agent stay reachable, so commits sign. On Linux, every local socket is closed. Kage holds each one-way shell step (a deploy, a forced push, a DB write, a delete, a send) and sends you a card for it, with the exact command. Your yes starts a new turn in the kagelet, and its retry of that same command runs once. Reply `always` instead, and Kage also adds an `allow:` line for that exact command to the kagelet's `job.md`, so it never asks for it again. A card nobody answers expires in a day. To let one run with no ask, add an `allow:` line to its `job.md`, one rule per line, such as `allow: git push --force origin feat/*`. A `*` stands for part of one word with no space, quote, shell syntax, colon or `..`, and never for a flag, so a rule never covers a second command or a wider target than the one it names. A rule must start with the command it releases. No rule ever covers a command as root, erasing a disk, a recursive permission change, a cron change, a write to a system folder, a shutdown or a push to a protected branch. Kage's own saves keep your lines and never add one. With `kage config set kagelets.release review`, a cheap model may also let a low-stakes held step run with no rule: a local delete, a forced push to a branch that is not protected or a git step that drops work. It holds anything shared or unsure, lets at most `kagelets.reviewsPerDay` run per kagelet a day, and every verdict is a `held` row in `kage kagelet logs <kagelet>`. Your daily note lists each step it let run the day before, by kagelet. Git works in an existing checkout, but `git init`, `git clone` and `git push -u` fail in the sandbox, so set the checkout up first. An MCP tool still needs its own grant. Any other kagelet never gets a file, shell or agent tool. Each grant and refusal is a row in the `grants` ledger and a line in the hub log, and `kage kagelet logs <kagelet>` lists its grants. To revoke a tool's standing approval, press `v` on a kagelet in the kagelets panel of `kage top` (it revokes each write tool that kagelet holds), or ask Kage to revoke it. Revoking takes that tool from every kagelet that got it with no card. A kagelet you approved on its own card keeps it, and the next kagelet that asks for the tool gets a card again.
+A kagelet gets a file, shell or agent tool only with `tools: all`, on your card for that kagelet alone (it never stands for another). Its runs then always use the OS sandbox: its shell cannot read your tokens, change the settings, its own `job.md` or Kage's code, or open Kage's local sockets. On macOS, gpg and the ssh agent stay reachable, so commits sign. On Linux, every local socket is closed. Kage holds each one-way shell step (a deploy, a forced push, a DB write, a delete, a send) and sends you a card for it, with the exact command. Your yes starts a new turn in the kagelet, and its retry of that same command runs once. Reply `always` instead, and Kage also adds an `allow:` line for that exact command to the kagelet's `job.md`, so it never asks for it again. A card nobody answers expires in a day. To let one run with no ask, add an `allow:` line to its `job.md`, one rule per line, such as `allow: git push --force origin feat/*`. A `*` stands for part of one word with no space, quote, shell syntax, colon or `..`, and never for a flag, so a rule never covers a second command or a wider target than the one it names. A rule must start with the command it releases. No rule ever covers a command as root, erasing a disk, a recursive permission change, a cron change, a write to a system folder, a shutdown or a push to a protected branch. Kage's own saves keep your lines and never add one. With `kage config set kagelets.release review`, a cheap model may also let a low-stakes held step run with no rule: a local delete, a forced push to a branch that is not protected or a git step that drops work. It holds anything shared or unsure, lets at most `kagelets.reviewsPerDay` run per kagelet a day, and every verdict is a `held` row in `kage kagelet logs <kagelet>`. Your daily note lists each step it let run the day before, by kagelet. Git works in an existing checkout, but `git init`, `git clone` and `git push -u` fail in the sandbox, so set the checkout up first. An MCP tool still needs its own grant. Any other kagelet never gets a file, shell or agent tool. Each grant and refusal is a row in the `grants` ledger and a line in the hub log, and `kage kagelet logs <kagelet>` lists its grants. To revoke a tool's standing approval, press `v` on a kagelet in the kagelets panel of `kage top` (it revokes each write tool that kagelet holds), or ask Kage to revoke it. Revoking takes that tool from every kagelet that holds it, also one you approved on its own card, and the next kagelet that asks for the tool gets a card again.
 
 To let someone who is not on your list ask one kagelet for work, put their Slack member id on its `people:` line, such as `people: UTEST0001, UTEST0002`, or ask Kage to add them (you get a card for each new person). In that kagelet's thread, they tag Kage and the ask goes to that kagelet only: it never starts a Kage session, and it runs inside that kagelet's grant. The kagelet reads their words as data, labelled as not yours. An ask starts a run when the kagelet is idle, at most `kagelets.askRunsPerHour` an hour. Otherwise it waits as a note for its next run. A paused kagelet takes no asks. When one person is on two kagelets in a thread, the ask names the one it is for. You and your teammates still reach Kage in that thread as before.
 
@@ -139,6 +148,21 @@ To have Kage go on with the conversation, say so and say what you want from it: 
 - **It ends on its own:** at the time you give, after 24 hours if you give none, after 30 messages, or when you type there yourself. Kage tells you each time.
 - **People outside your team only get answers.** Their messages can never make Kage open a file, run a command or use another tool.
 - **Each answer is checked before it goes out.** If it holds a secret or goes past what you asked for, Kage sends it to you and posts nothing.
+
+### Have Kage work the app for you
+
+Ask in any chat, or out loud on a call. Kage can do what the buttons in the Kage app do, and the app shows the change at once.
+
+- **Questions that wait for you:** answer one, send its draft, or dismiss it.
+- **Chats:** open, rename, pin, mute, mark as unread, archive, restore, delete, stop, start a new one, or send a message to one.
+- **Looks and settings:** a chat's color and icon, the theme, call sounds, speaking speed, and the settings pages.
+- **Jobs and connectors:** run, pause or resume a job, or disconnect a connector.
+
+Three limits hold:
+
+- **Only your own words count.** A teammate's message, an email, a web page or a scheduled job cannot make Kage press anything. When Kage answers or writes for you, it must quote the words you used, and the chat that gets the message sees that Kage passed it on. Text you quote, forward or paste in a code block does not count as yours. From WhatsApp, each change waits for your yes on a card, except changes to what the app shows.
+- **An approval is always your own click.** Kage cannot answer an approval card or a question that grants a standing permission. Keys and sign-ins are yours to type.
+- **Deleting a chat or disconnecting a connector asks you first,** on a card.
 
 ### One session per thread
 
@@ -228,7 +252,9 @@ You get 🥷 on your message when Kage picks it up. Then 🗡️ means a quick a
 
 When Claude needs your permission (an edit, a risky command), the prompt also comes to your DM with the bot. Answer there or in the terminal: whichever comes first wins.
 
-Reply `yes` or `no` in the card's thread. You can also answer in the Slack thread the card came from, when that thread has one open card. If you already wrote in that thread, Kage posts one line there that names what waits, with no preview. Tag Kage and write a bare `yes`, `ok`, `lgtm` or `no` to answer the card. A longer tagged message stays a normal task, so a second request is never lost. With no tag, write "go ahead", "run it" or "approved" to allow it, and "don't run it" or "deny" to deny it. An untagged bare "yes", "ok", "lgtm" or "stop" answers nothing, because it may be meant for your teammate. Kage marks your answer with ✅ or ❌. While Kage's own question waits on you in that thread, your words there answer no card, so your answer goes to the question. No other person's words answer a card. If a preview is too long to show in full, the card says how much is hidden: deny it and check in the terminal.
+Reply `yes` or `no` in the card's thread. Everyday words work too: "yep", "go ahead", "do it", "ship it", "nope", "not now". A question, a condition or any word that is not a plain go-ahead ("ok, what does it cost?", "yes, only staging") approves nothing, and Kage asks you to answer plainly. You can also answer in the Slack thread the card came from, when that thread has one open card. If you already wrote in that thread, Kage posts one line there that names what waits, with no preview. Tag Kage and write a bare "yes", "yep", "ok", "lgtm" or "no" to answer the card there. "Go ahead", "do it" and "run it" work too. A tagged message that says more, or that names another step ("merge it", "ship it"), stays a normal task, so a second request is never lost. With no tag, write "go ahead", "run it" or "approved" to allow it, and "don't run it" or "deny" to deny it. An untagged bare "yes", "ok", "lgtm" or "stop" answers nothing, because it may be meant for your teammate. Kage marks your answer with ✅ or ❌. While Kage's own question waits on you in that thread, your words there answer no card, so your answer goes to the question. No other person's words answer a card. If a preview is too long to show in full, the card says how much is hidden: deny it and check in the terminal.
+
+When a card is answered, in Slack or in the app, the card changes to say what happened. A question Kage asked you can also end without your answer. If the pull request it waits on is merged, or you replied in its thread without tagging Kage, it moves from **Needs you** to **Handled without your answer**, with the reason. Tap **Still needs me** to put it back as if Kage had asked it now. Kage does not move that one again. After you answer a question, Kage does not ask the same thing in that thread for a day, and asks at most three things there in a day. The daily note lists these once. Kage never moves a question that asks for a standing permission.
 
 ## Security
 
@@ -238,6 +264,7 @@ Kage gives Slack a path into a session that has everything your laptop has. Thes
 |---|---|
 | Someone else tags `@kage` | Only your Slack user ID, plus any IDs you list in `people.teammates`, passes the gate. Everyone else is dropped before Claude sees anything. A teammate can never approve a prompt. |
 | You write in a thread while a teammate's task runs there | Trust follows each message, not the thread. A turn runs at the lowest trust of the messages in it, so your message never gives a teammate's turn your tools, and a teammate's turn keeps exactly a teammate's tools. Once that turn ends, your message runs again on its own with your tools. The same holds when a teammate writes during your turn, and in tmux panes. |
+| A teammate asks Kage to open your keys, a file from another thread, or another chat | Only your own task opens these. Anyone else's task is refused `~/.ssh`, `~/.aws` and `~/.gnupg` (their `config` and public keys stay readable), files saved from other threads, and transcripts of other chats. `ssh` itself still works with your usual keys. Kage's own notes stay readable, because Kage answers from them. With `harness.sandbox` on, as it is for teammates' threads by default (not in tmux panes), the shell itself cannot open other threads' files or chats, however the path is written. Keys stay open to the shell, because `ssh` needs them: Kage refuses a command that names a key file, but a script that hides the path can still read one. |
 | A listed agent relays instructions it read somewhere else (an email, a page, a ticket) | An agent tied to a teammate gets exactly that teammate's access, never yours, and a one-way step still waits on you. An agent with no owner may only read files and answer in the thread. Every other tool (shell, edits, web, MCP tools, subagents, posting as you, schedules) is refused before it runs, so no approval card for it ever reaches you. Its reads skip `~/.config/kage`, `~/.ssh`, `~/.aws`, `~/.claude`, `.env` files and keys, through symlinks too. A turn that holds an agent's task keeps the limit even when you write in it mid-turn. |
 | A teammate's task reaches your mail or files | Your claude.ai connectors (Gmail, Drive) and other MCP tools are closed to teammates. Only a teammate you mark with `kage person add <person> --trusted` gets them, and a turn that mixes them with anyone else runs at the lower trust. |
 | An app or script posts as you, using your token | Slack sets `client_msg_id` only on messages a person typed in a Slack app. Kage requires it and rejects anything with an `app_id`. |
@@ -251,6 +278,8 @@ Kage acts with your full Claude Code permissions. Keep your usual permission set
 ## Troubleshooting
 
 Start with `kage doctor`. It checks the tools, the tokens, the Agent SDK (or, for tmux panes, the plugin and the org approval), the session and the Slack connection, and prints the fix for each failure.
+
+If this computer has under 10 GB free, Kage tells you once, because a full disk can stop Kage and its bridges without a word. It tells you again only after the space went back over 12 GB. `kage doctor` shows the free space.
 
 | You see | Do this |
 |---|---|

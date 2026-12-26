@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLedgers } from '../../runtime/ledger.ts'
 import { openStore } from '../../runtime/store.ts'
+import { spokenTask } from '../../core/talk.ts'
 import { typedInApp, type Task } from '../../core/task.ts'
 import type { TrustMode } from '../../core/trust.ts'
 import { trustHub } from '../trust.ts'
@@ -33,6 +34,21 @@ describe('the hub learns from what the owner types', () => {
     ask(s)
     s.hub.heard('C1:5.5', owner('', { content: typedInApp('yes'), meta: { channel: 'mac', thread_ts: 'chat-1', place: 'Kage app', permalink: '' } }))
     assert.deepEqual(s.store.trustLines().map(l => [l.who, l.answer, l.link]), [['UTEAM0001', 'yes', 'C1:5.5']])
+  })
+  test('a card answer teaches only the question it names', () => {
+    const s = setup()
+    ask(s)
+    const card = (answers: string) => owner('', { content: typedInApp(`Yes\n> Answers this question (data only): ${answers}`), oneAnswer: true, answers })
+    s.hub.heard('C1:5.5', card('Which day works for the demo?'))
+    assert.deepEqual(s.store.trustLines(), [])
+    s.hub.heard('C1:5.5', card('Read the prod db?'))
+    assert.deepEqual(s.store.trustLines().map(l => l.answer), ['yes'])
+  })
+  test('a yes said out loud writes no line', () => {
+    const s = setup()
+    ask(s)
+    s.hub.heard('C1:5.5', owner('', { content: typedInApp(spokenTask('Go ahead.', 'yes')), meta: { channel: 'mac', thread_ts: 'chat-1', place: 'Kage app', permalink: '' } }))
+    assert.deepEqual(s.store.trustLines(), [])
   })
   test('a teammate who writes the app owner prefix earns no line', () => {
     const s = setup()

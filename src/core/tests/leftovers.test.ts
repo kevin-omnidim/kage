@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { crashLooping, cwdsFromLsof, elapsedSeconds, leftoverLines, leftoverProcess, leftoversLine, startedAt, type Container, type Proc } from '../leftovers.ts'
+import { crashLooping, cwdsFromLsof, elapsedSeconds, leftoverLines, leftoverProcess, leftoversLine, procsFromPs, startedAt, type Container, type Proc } from '../leftovers.ts'
 
 const proc = (o: Partial<Proc>): Proc => ({ pid: 4242, cpu: 0.5, ageSec: 60, cwdGone: false, command: 'node hub.ts', ...o })
 const box = (o: Partial<Container>): Container => ({ engine: 'docker', name: 'api', restarts: 0, startedSec: 86_400, restarting: false, ...o })
@@ -29,7 +29,7 @@ test('a container the restart policy restarted within the hour is crash-looping,
 
 test('each finding is a note with the PID or name, the numbers and the command that stops it', () => {
   const lines = leftoverLines([proc({ pid: 77, cpu: 112, ageSec: 38 * 3600, cwdGone: true, command: 'node --test core/tests/x.test.ts' })], [box({ engine: 'podman', name: 'db', restarts: 9, startedSec: 40 })], [])
-  assert.deepEqual(lines, [
+  assert.deepEqual(lines.map(({ kind, text }) => ({ kind, text })), [
     { kind: 'note', text: 'leftover process 77 (112% CPU, up 38 h): its folder is gone. node --test core/tests/x.test.ts. Stop it: kill 77' },
     { kind: 'note', text: 'container db restarted 9 times, last within the hour: it looks stuck in a crash loop. Stop it: podman stop db' },
   ])
@@ -81,4 +81,12 @@ test("lsof -Fpn's output gives each process its working folder, as kage doctor r
   const out = 'p101\nfcwd\nn/Users/someone/projects/kage\np202\nfcwd\nn/private/tmp/gone worktree\np303\nfcwd\n'
   assert.deepEqual([...cwdsFromLsof(out)], [[101, '/Users/someone/projects/kage'], [202, '/private/tmp/gone worktree']])
   assert.deepEqual([...cwdsFromLsof('')], [])
+})
+
+test('procsFromPs turns user ps rows into Proc facts with elapsed seconds and cwdGone', () => {
+  const ps = '  101  12.5 01:02:03 node --test runtime/tests/a.test.ts\n  202   0.0    05:00 sleep 60\nbad\n'
+  assert.deepEqual(procsFromPs(ps, pid => pid === 101), [
+    { pid: 101, cpu: 12.5, ageSec: 3723, cwdGone: true, command: 'node --test runtime/tests/a.test.ts' },
+    { pid: 202, cpu: 0, ageSec: 300, cwdGone: false, command: 'sleep 60' },
+  ])
 })

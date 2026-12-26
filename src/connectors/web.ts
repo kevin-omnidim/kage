@@ -22,6 +22,11 @@ const typeOf = (name: string) => TYPES[extname(name).toLowerCase()] ?? 'applicat
 const storedName = (name: string, stamp: string) => `${stamp}-${(name.split(/[\\/]/).pop() ?? '').replace(/[^\w.-]/g, '_').replace(/^\.+/, '_').slice(-120) || 'file'}`
 
 export type Web = { on?: boolean; port?: number; perHour?: number }
+export const webOn = (w: Web & { token?: string | null }) => w.on !== false && !!w.token && !!w.port
+export function keepWebNotice(dir: string, text: string) {
+  try { mkdirSync(join(dir, 'web'), { recursive: true, mode: 0o700 }); appendFileSync(join(dir, 'web', 'notices.jsonl'), JSON.stringify({ text: text.slice(0, 4000), at: Date.now() }) + '\n', { mode: 0o600 }) }
+  catch (e) { log('could not keep a note for the owner', e) }
+}
 export function connectWeb(o: {
   web: Web & { token?: string | null }
   name: string; dir: string

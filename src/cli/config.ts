@@ -4,11 +4,11 @@ import { SECRETS } from '../core/secret-prompt.ts'
 import { slackTransport } from '../core/slack-transport.ts'
 import { DIR, ENV_FILE } from './home.ts'
 import { markClaudeTokenSaved, tokenSavedAt } from '../runtime/claude-login.ts'
-import { readSettings, setKey, updateConfig, updateSecrets } from '../runtime/config-files.ts'
+import { hasSettings, readSettings, setKey, updateConfig, updateSecrets } from '../runtime/config-files.ts'
 import { readFileSync } from 'node:fs'
 import { keyHelp, settingDocs, settingsOverview } from '../core/setting-docs.ts'
 import { outputFlags, printJson } from './output.ts'
-import { SLACK_API } from '../runtime/config-files.ts'
+import { checkSlackToken } from '../runtime/slack-scopes.ts'
 
 const die = (msg: string): never => { console.error(msg); process.exit(1) }
 const [cmd = '', key = '', ...rest] = process.argv.slice(2)
@@ -23,8 +23,12 @@ if (cmd === 'has') {
   let token: string | undefined
   try { token = walk(readSettings(ENV_FILE).secrets, `slack.${key}`) } catch {}
   if (!token) die('not set')
-  const r = await fetch(`${SLACK_API}/${key === 'app' ? 'apps.connections.open' : 'auth.test'}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).then(x => x.json() as Promise<{ ok: boolean; error?: string }>).catch(() => ({ ok: false, error: 'no answer from Slack' }))
-  if (!r.ok) die(`Slack says: ${r.error}`)
+  const r = await checkSlackToken(token ?? '', key === 'app' ? 'app' : 'user')
+  if (r.verdict === 'offline') {
+    console.error('Slack could not verify the token')
+    process.exit(2)
+  }
+  if (r.verdict === 'auth') die(`Slack says: ${r.error}`)
   console.log('ok')
 } else if (cmd === 'get') {
   if (key === 'secrets' || key.startsWith('secrets.')) process.exit(0)
@@ -34,9 +38,9 @@ if (cmd === 'has') {
   if (v === undefined || v === null) process.exit(0)
   console.log(key === 'harness.cwd' ? tilde(String(v), process.env.HOME!) : Array.isArray(v) && v.every(x => typeof x === 'string') ? v.join(',') : typeof v === 'object' ? JSON.stringify(v) : String(v))
 } else if (cmd === 'set') {
-  const docs = settingDocs(readFileSync(new URL('../../docs/settings.md', import.meta.url), 'utf8'))
   let config: unknown = {}
-  try { config = readSettings(ENV_FILE).config } catch {}
+  if (hasSettings(ENV_FILE)) try { config = readSettings(ENV_FILE).config } catch (e) { die(`${(e as Error).message}. Fix that file in ${DIR}, then try again.`) }
+  const docs = settingDocs(readFileSync(new URL('../../docs/settings.md', import.meta.url), 'utf8'))
   if (!key) { console.log(settingsOverview(docs, k => walk(config, k)).join('\n')); process.exit(0) }
   if (!rest.length) { const help = keyHelp(docs, key, walk(config, key)); console.log(help.join('\n')); process.exit(help.length > 1 ? 0 : 1) }
   if (rest.length !== 1) die(`Usage: kage config set ${key} <value>. A value with spaces goes in quotes, and a list is JSON.`)
@@ -49,9 +53,9 @@ if (cmd === 'has') {
   console.log(`Set ${key}. The people lists apply at once. Any other key applies by itself once every session is quiet (or run kage restart).`)
 } else if (cmd === 'show') {
   const out = outputFlags([key, ...rest].filter(Boolean)), [one] = out.args
-  const docs = settingDocs(readFileSync(new URL('../../docs/settings.md', import.meta.url), 'utf8'))
   let config: unknown = {}
-  try { config = readSettings(ENV_FILE).config } catch {}
+  if (hasSettings(ENV_FILE)) try { config = readSettings(ENV_FILE).config } catch (e) { die(`${(e as Error).message}. Fix that file in ${DIR}, then try again.`) }
+  const docs = settingDocs(readFileSync(new URL('../../docs/settings.md', import.meta.url), 'utf8'))
   if (!out.json) {
     const help = one ? keyHelp(docs, one, walk(config, one)) : settingsOverview(docs, k => walk(config, k))
     console.log(help.join('\n'))

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { actionFields, appRoute, contentType, cookieValue } from '../app-contract.ts'
+import { MAX_ATTACHMENTS, actionFields, appRoute, contentType, cookieValue } from '../app-contract.ts'
 
 const PORT = 18798
 const at = (method: string, url: string, host = `127.0.0.1:${PORT}`) => appRoute(method, url, host, PORT)
@@ -56,6 +56,10 @@ test('an action takes only its own fields, each of the right type', () => {
     assert.equal(actionFields('verdict', body), undefined, JSON.stringify(body))
   assert.deepEqual(actionFields('inbox', { thread: 'C0TEST1:1.1', when: '2026-12-09T08:00:00.000Z', action: 'send', key: 'x' }), { thread: 'C0TEST1:1.1', when: '2026-12-09T08:00:00.000Z', action: 'send' })
   for (const body of [{ thread: 'C0TEST1:1.1', when: 'x', action: 'maybe' }, { when: 'x', action: 'send' }, { thread: 'C0TEST1:1.1', action: 'skip' }]) assert.equal(actionFields('inbox', body), undefined, JSON.stringify(body))
+  assert.deepEqual(actionFields('inbox', { thread: 'C0TEST1:1.1', when: 'x', what: 'Which day?', action: 'answer', text: 'Monday', key: 'x' }), { thread: 'C0TEST1:1.1', when: 'x', what: 'Which day?', action: 'answer', text: 'Monday' })
+  assert.equal(actionFields('inbox', { thread: 'C0TEST1:1.1', when: 'x', action: 'answer' }), undefined)
+  assert.deepEqual(actionFields('inbox', { thread: 'C0TEST1:1.1', when: 'x', what: 'Which day?', action: 'reopen', key: 'x' }), { thread: 'C0TEST1:1.1', when: 'x', what: 'Which day?', action: 'reopen' })
+  assert.equal(actionFields('inbox', { thread: 'C0TEST1:1.1', when: 'x', action: 'reopen' }), undefined, 'taking a question back names the question')
   assert.deepEqual(appRoute('POST', '/api/act/inbox', '127.0.0.1:1', 1), { kind: 'act', action: 'inbox' })
   assert.deepEqual(actionFields('kagelet', { name: 'dials', action: 'run', key: 'x' }), { name: 'dials', action: 'run' })
   for (const action of ['remove', 'revoke', 'unhold', 'tune']) assert.equal(actionFields('kagelet', { name: 'dials', action }), undefined, action)
@@ -105,9 +109,12 @@ test('the page uploads a file to one chat by POST only, with the chat key named'
 test('a tell may carry saved file refs, and only well-formed ones', () => {
   assert.deepEqual(actionFields('tell', { key: 'dm', text: 'hi', refs: ['C0TEST1_1.1/a.png', 'C0TEST1_1.1/b.txt'] }), { key: 'dm', text: 'hi', files: 'C0TEST1_1.1/a.png,C0TEST1_1.1/b.txt' })
   assert.deepEqual(actionFields('tell', { key: 'dm', text: '', refs: ['C0TEST1_1.1/a.png'] }), { key: 'dm', text: '', files: 'C0TEST1_1.1/a.png' })
+  assert.deepEqual(actionFields('tell', { key: 'dm', text: 'hi', sendId: 'm1-ab' }), { key: 'dm', text: 'hi', sendId: 'm1-ab' })
+  for (const sendId of [7, '', 'a b', 'x'.repeat(65)]) assert.equal(actionFields('tell', { key: 'dm', text: 'hi', sendId }), undefined)
   assert.equal(actionFields('tell', { key: 'dm', text: 'hi', refs: ['../secret'] }), undefined)
   assert.equal(actionFields('tell', { key: 'dm', text: 'hi', refs: ['a/b.png', 7] }), undefined)
-  assert.equal(actionFields('tell', { key: 'dm', text: 'hi', refs: Array(11).fill('a/b.png') }), undefined)
+  assert.equal(actionFields('tell', { key: 'dm', text: 'hi', refs: Array(MAX_ATTACHMENTS + 1).fill('a/b.png') }), undefined)
+  assert.ok(actionFields('tell', { key: 'dm', text: 'hi', refs: Array(MAX_ATTACHMENTS).fill('a/b.png') }), 'every file the app lets a person attach')
   assert.equal(actionFields('tell', { key: 'dm', text: 'hi', refs: 'a/b.png' }), undefined)
 })
 
@@ -162,6 +169,7 @@ test('a built file gets its content type, and an unknown one is served as bytes'
   assert.equal(contentType('index.html'), 'text/html; charset=utf-8')
   assert.equal(contentType('manifest.webmanifest'), 'application/manifest+json')
   assert.equal(contentType('assets/x.woff2'), 'font/woff2')
+  assert.equal(contentType('assets/x.wasm'), 'application/wasm')
   assert.equal(contentType('notes'), 'application/octet-stream')
 })
 
@@ -222,4 +230,18 @@ test('the sign-in redirect is a GET with only a state, a code and an error, each
   assert.equal(at('POST', '/oauth/callback').kind, 'refuse')
   assert.equal(at('GET', `/oauth/callback?code=${'x'.repeat(2049)}`).kind, 'refuse')
   assert.equal(at('GET', '/oauth/callback', 'evil.example:18798').kind, 'refuse')
+})
+
+test('a message search is a read of two to two hundred characters', () => {
+  const route = (method: string, path: string) => appRoute(method, path, '127.0.0.1:8798', 8798)
+  assert.deepEqual(route('GET', '/api/search?q=%20walnut%20'), { kind: 'search', query: 'walnut' })
+  assert.equal(route('GET', '/api/search?q=w').kind, 'refuse')
+  assert.equal(route('GET', `/api/search?q=${'w'.repeat(201)}`).kind, 'refuse')
+  assert.equal(route('POST', '/api/search?q=walnut').kind, 'refuse')
+})
+
+test('the page may teach and forget voices by name, and a bad name or a bad switch is refused', () => {
+  const kind = (step: string) => at('POST', `/api/talk/${step}`).kind
+  for (const good of ['voices', 'whose', 'teach', 'teach?name=Asha', 'forget?name=Asha', 'only-me?on=0']) assert.equal(kind(good), 'talk', good)
+  for (const bad of ['teach?name=', 'teach?name=%3Cb%3E', `forget?name=${'a'.repeat(41)}`, 'only-me', 'only-me?on=yes']) assert.equal(kind(bad), 'refuse', bad)
 })

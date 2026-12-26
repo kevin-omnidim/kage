@@ -1,12 +1,13 @@
 import { quotedLine } from './text.ts'
 import { MAIN_CHAT, isJobLane } from './conversations.ts'
 import type { KageEvent } from './events.ts'
+import { senderOf } from './gate.ts'
 import type { Task } from './task.ts'
 import { tsAfter } from './thread-delta.ts'
 
 export const tsvRow = (cells: (string | undefined)[]) => cells.map(c => (c ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t') + '\n'
 
-type Waiting = { when: string; thread: string; link: string; what: string; kind?: string; reach?: string; who?: string; would?: string; draft?: string; like?: string; options?: string[] }
+type Waiting = { when: string; thread: string; link: string; what: string; kind?: string; reach?: string; who?: string; would?: string; draft?: string; like?: string; options?: string[]; app?: true; pull?: string; takenBack?: string; stopsJob?: string }
 
 export function optionsOf(cell: string | undefined): string[] | undefined {
   if (!cell) return undefined
@@ -17,7 +18,9 @@ export function optionsOf(cell: string | undefined): string[] | undefined {
   return options.every(o => o.length >= 1 && o.length <= 80) ? options : undefined
 }
 
-function closeWaiting(open: Map<string, Waiting[]>, thread: string, what: string) {
+type Handled = Waiting & { why: string; sure: boolean; handledAt: string }
+
+function closeWaiting<T extends Waiting>(open: Map<string, T[]>, thread: string, what: string) {
   const list = open.get(thread)
   if (!list) return
   if (!what) return open.delete(thread)
@@ -26,21 +29,55 @@ function closeWaiting(open: Map<string, Waiting[]>, thread: string, what: string
   else open.delete(thread)
 }
 
-export function openWaiting(tsv: string): Waiting[] {
-  const open = new Map<string, Waiting[]>()
-  for (const line of tsv.split('\n')) {
-    const [when = '', status, thread = '', link = '', what = '', kind = '', reach = '', who = '', would = '', draft = '', like = '', offered = ''] = line.split('\t')
-    const options = optionsOf(offered)
-    if (status === 'answered' || status === 'expired' || status === 'sent') closeWaiting(open, thread, what)
-    else if (status === 'open') open.set(thread, [...(open.get(thread) ?? []), { when, thread, link: link === thread ? '' : link, what, ...kind && { kind, reach, who, would }, ...draft && { draft }, ...draft && like && { like }, ...options && { options } }])
-  }
-  return [...open.values()].flat()
+export function appWaitingRow(status: 'open' | 'expired', thread: string, what: string, offered?: string[]): string[] {
+  return [status, thread, '', what, '', '', '', '', '', '', offered ? JSON.stringify(offered) : '', 'app']
 }
 
-export function answeredAsk(m: { meta: { channel: string; thread_ts: string }; scheduled?: boolean }, waitingTsv: string, botDm?: string): string | undefined {
-  const inAppMain = m.meta.channel === 'mac' && m.meta.thread_ts === MAIN_CHAT && botDm
-  const thread = inAppMain ? `${botDm}:` : `${m.meta.channel}:${m.meta.thread_ts}`
-  return !m.scheduled && openWaiting(waitingTsv).some(i => i.thread === thread) ? thread : undefined
+function waitingFrom(cells: string[]): Waiting {
+  const [when = '', , thread = '', link = '', what = '', kind = '', reach = '', who = '', would = '', draft = '', like = '', offered = '', from = '', pull = '', stopsJob = ''] = cells
+  const options = optionsOf(offered)
+  return { when, thread, link: link === thread ? '' : link, what, ...kind && { kind, reach, who, would }, ...draft && { draft }, ...draft && like && { like }, ...options && { options }, ...from === 'app' && { app: true as const }, ...pull && { pull }, ...stopsJob && { stopsJob } }
+}
+
+export function askState(tsv: string): { open: Waiting[]; handled: Handled[] } {
+  const open = new Map<string, Waiting[]>(), handled = new Map<string, Handled[]>()
+  const add = <T extends Waiting>(to: Map<string, T[]>, item: T) => void to.set(item.thread, [...(to.get(item.thread) ?? []), item])
+  const setAside = (thread: string, what: string, why: string, sure: boolean, handledAt: string) => {
+    const asks = open.get(thread) ?? [], done = (i: Waiting) => i.what === what && !i.kind, item = asks.findLast(done)
+    if (!item) return
+    open.set(thread, asks.filter(i => !done(i)))
+    closeWaiting(handled, thread, what)
+    add(handled, { ...item, why, sure, handledAt })
+  }
+  for (const line of tsv.split('\n')) {
+    const cells = line.split('\t'), [when = '', status, thread = '', , what = '', why = ''] = cells
+    if (status === 'answered' || status === 'expired' || status === 'sent') { closeWaiting(open, thread, what); closeWaiting(handled, thread, what) }
+    else if (status === 'settled' || status === 'likely') setAside(thread, what, why, status === 'settled', when)
+    else if (status === 'reopened') {
+      const back = handled.get(thread)?.find(i => i.what === what)
+      closeWaiting(handled, thread, what)
+      if (back) { const { why: _why, sure: _sure, handledAt: _at, ...item } = back; add(open, { ...item, takenBack: when }) }
+    } else if (status === 'open') { closeWaiting(handled, thread, what); add(open, waitingFrom(cells)) }
+  }
+  return { open: [...open.values()].flat(), handled: [...handled.values()].flat() }
+}
+
+export const openWaiting = (tsv: string): Waiting[] => askState(tsv).open
+
+export function askThread(meta: { channel: string; thread_ts: string }, botDm?: string): string {
+  return meta.channel === 'mac' && meta.thread_ts === MAIN_CHAT && botDm ? `${botDm}:` : `${meta.channel}:${meta.thread_ts}`
+}
+
+export const GUESS_SHOWN_MS = 14 * 86_400_000
+
+function askedStill(tsv: string, now: number): Waiting[] {
+  const { open, handled } = askState(tsv)
+  return [...open, ...handled.filter(h => !h.sure && !(now - Date.parse(h.handledAt) >= GUESS_SHOWN_MS))]
+}
+
+export function answeredAsk(m: Parameters<typeof senderOf>[0] & { meta: { channel: string; thread_ts: string }; scheduled?: boolean; oneAnswer?: true }, waitingTsv: string, botDm?: string, now = Date.now()): string | undefined {
+  const thread = askThread(m.meta, botDm)
+  return senderOf(m) === 'owner' && !m.scheduled && !m.oneAnswer && askedStill(waitingTsv, now).some(i => i.thread === thread) ? thread : undefined
 }
 
 export function waitingRows(tsv: string, placeOf: (key: string) => string) {
@@ -51,16 +88,52 @@ export function waitingRows(tsv: string, placeOf: (key: string) => string) {
 
 const OWNER_ASK_ONCE_MS = 24 * 3600_000
 
-export function ownerMayBeAsked(tsv: string, thread: string, now: number, windowMs = OWNER_ASK_ONCE_MS): boolean {
-  let asked = false
-  for (const line of tsv.split('\n')) {
-    const [when = '', status, key = ''] = line.split('\t')
-    if (key !== thread) continue
-    if (status === 'open') asked = true
-    else if (status === 'answered' && asked && now - Date.parse(when) < windowMs) return false
-    else if (status === 'answered' || status === 'expired') asked = false
+const OWNER_ASKS_A_DAY = 3
+const SMALL_WORDS = new Set('a an the to it its is this that now too also please should shall can could may i we you me my for of in on at with or and do did want ok yes still again अब'.split(' '))
+
+export const silenceLine = (job: string) => `With no answer, Kage pauses job ${job}.`
+const SILENCE_LINE = /With no answer, Kage pauses job \S+\.$/
+
+export function stopsAnswered(tsv: string): Map<string, string> {
+  const rows = tsv.split('\n').map(line => line.split('\t')), answered = new Map<string, string>()
+  let asks: Waiting[] = []
+  for (const [when = '', status = '', thread = '', link = '', what = '', ...rest] of rows) {
+    const closed = ['answered', 'expired', 'sent'].includes(status) ? asks.filter(i => i.thread === thread && (!what || i.what === what)) : []
+    asks = asks.filter(i => !closed.includes(i))
+    if (status === 'open') asks.push(waitingFrom([when, status, thread, link, what, ...rest]))
+    const jobs = status === 'answered' ? closed.flatMap(i => i.stopsJob ?? []) : []
+    jobs.forEach(job => answered.set(job, when))
   }
-  return true
+  return answered
+}
+
+function wordsOf(what: string): Set<string> {
+  const all = what.replace(SILENCE_LINE, '').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [], telling = all.filter(w => !SMALL_WORDS.has(w))
+  return new Set(telling.length ? telling : all)
+}
+
+function repeats(ask: string, answered: string): boolean {
+  const now = wordsOf(ask), before = wordsOf(answered)
+  return [...now].every(w => before.has(w)) && now.size >= 0.75 * before.size
+}
+
+export function ownerMayBeAsked(tsv: string, thread: string, now: number, what?: string): boolean {
+  let asked: string[] = [], today = 0
+  const answered: string[] = []
+  for (const line of tsv.split('\n')) {
+    const [when = '', status, key = '', , ask = '', , , , , , , , from] = line.split('\t')
+    if (key !== thread || from === 'app') continue
+    const recent = now - Date.parse(when) < OWNER_ASK_ONCE_MS
+    if (status === 'open' && recent) today++
+    if (status === 'open' || status === 'reopened') asked.push(ask)
+    else if (status === 'answered' || status === 'expired' || status === 'settled') {
+      const closed = asked.filter(a => !ask || a === ask)
+      if (status === 'answered' && recent) answered.push(...closed)
+      asked = asked.filter(a => !closed.includes(a))
+    }
+  }
+  if (what === undefined) return !answered.length
+  return today < OWNER_ASKS_A_DAY && !answered.some(a => repeats(what, a))
 }
 
 const ANSWERS = new Set(['bot', 'owner', 'card'])
@@ -103,8 +176,9 @@ export function askedFrom(tsv: string, dm: string, ts: string): string | undefin
 
 export function expiredWaiting(tsv: string, now: number, ageMs: number) {
   const open = openWaiting(tsv)
-  const fresh = new Set(open.filter(i => !(now - Date.parse(i.when) >= ageMs)).map(i => i.thread))
-  return open.filter(i => !fresh.has(i.thread))
+  const old = (i: Waiting) => now - Date.parse(i.takenBack ?? i.when) >= ageMs
+  const fresh = new Set(open.filter(i => !old(i)).map(i => i.thread))
+  return open.filter(i => i.stopsJob ? old(i) : !fresh.has(i.thread))
 }
 
 export function dailyDue(now: number, lastSent: string | undefined): string | undefined {
@@ -118,16 +192,20 @@ export const turnCost = (last: number | undefined, total: number, resumed = fals
 export type Tokens = { input: number; cacheWrite: number; cacheRead: number; output: number; who: string; model?: string }
 export const threadKind = (key: string, sender: string | undefined) =>
   key.includes('#side-kagelet-') ? 'kagelet' : key.includes('#side-dream') || key.includes('#side-kdream-') ? 'dream' : sender ?? 'unknown'
-export const costRows = (tsv: string) => tsv.split('\n').filter(Boolean).map(l => {
+export const costRows = (tsv: string | string[]) => (typeof tsv === 'string' ? tsv.split('\n').filter(Boolean) : tsv).map(l => {
   const [when = '', key = '', usd = '', total = '', input, cacheWrite, cacheRead, output, who, model] = l.split('\t')
   const tokens: Tokens | undefined = who ? { input: Number(input), cacheWrite: Number(cacheWrite), cacheRead: Number(cacheRead), output: Number(output), who, ...model && { model } } : undefined
   return { at: Date.parse(when), key, usd: Number(usd), total: Number(total), tokens }
 }).filter(r => r.key && Number.isFinite(r.usd))
 export const lastTotals = (tsv: string) => new Map(costRows(tsv).map(r => [r.key, r.total]))
+const SECONDS = 'yyyy-mm-ddThh:mm:ss'.length
+export function tsvSince(tsv: string, since: number): string[] {
+  const from = new Date(since).toISOString().slice(0, SECONDS)
+  return tsv.split('\n').filter(l => l.slice(0, SECONDS) >= from && Date.parse(l.slice(0, l.indexOf('\t'))) >= since)
+}
 export function spendSince(tsv: string, since: number): { key: string; usd: number; turns: number; models: string[] }[] {
   const by = new Map<string, { key: string; usd: number; turns: number; spent: Map<string, number> }>()
-  for (const r of costRows(tsv)) {
-    if (!(r.at >= since)) continue
+  for (const r of costRows(tsvSince(tsv, since))) {
     const k = by.get(r.key) ?? by.set(r.key, { key: r.key, usd: 0, turns: 0, spent: new Map() }).get(r.key)!
     k.usd = Math.round((k.usd + r.usd) * 1e6) / 1e6
     k.turns++
@@ -205,4 +283,12 @@ export function selfReview(waitingTsv: string, events: KageEvent[], since: strin
     ...threads.length ? ['Asks to the owner, by thread (2 or more):', ...threads.map(([t, n]) => `- ${quotedLine(placeOf(t))}: ${n.open} open, ${n.answered} answered`), 'Some of the asks:', ...sample.map(a => `- ${quotedLine(a.place)}: ${a.what}`)] : [],
     ...repeats.length ? ['Event kinds that repeated:', ...repeats.map(([k, n]) => `- ${k} ${n}`)] : [],
   ].join('\n')
+}
+
+export function lately<T>(ms: number, make: (text: string) => T, now = Date.now) {
+  let kept: { text: string; at: number; made: T } | undefined
+  return (text: string): T => {
+    if (!kept || kept.text !== text || now() - kept.at >= ms) kept = { text, at: now(), made: make(text) }
+    return kept.made
+  }
 }

@@ -1,43 +1,48 @@
+import { emojify } from '../text/emoji.ts';
+
 export type Span =
   | { kind: 'text' | 'bold' | 'italic' | 'strike' | 'code'; text: string }
   | { kind: 'link'; text: string; href: string }
-  | { kind: 'mention'; id: string };
+  | { kind: 'mention'; id: string }
+  | { kind: 'image'; alt: string; src: string };
 export type Block =
   | { kind: 'p' | 'h'; spans: Span[] }
-  | { kind: 'list'; ordered: boolean; start: number; items: Span[][] }
+  | { kind: 'list'; ordered: boolean; start: number; items: Span[][]; inner?: Block[][] }
   | { kind: 'code'; text: string }
   | { kind: 'table'; head: Span[][]; rows: Span[][][] }
   | { kind: 'quote'; blocks: Block[] };
 
-const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\s][^*\n]*)\*|(?<![\w])_([^_\s][^_\n]*)_(?![\w])|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|<(https?:\/\/[^|>\s]+)(?:\|([^>\n]+))?>|<@([A-Z0-9]+)>|<#([A-Z0-9]+)\|([^>\n]+)>|(https?:\/\/(?:(?!&[lg]t;)[^\s<>|])*(?!&[lg]t;)[^\s<>|.,);:])|(?<![\w])~([^~\s][^~\n]*)~(?![\w])|<!(here|channel|everyone)(?:\|[^>\n]*)?>|<(?!(?:javascript|data|vbscript):)[^<>|\n]+\|([^>\n]+)>/g;
+const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\s][^*\n]*)\*|(?<![\w])_([^_\s][^_\n]*)_(?![\w])|\[([^\]\n]+)\]\((https?:\/\/(?:\((?:[^()\s]|\([^()\s]*\))*\)|[^)\s])+)\)|<(https?:\/\/[^|>\s]+)(?:\|([^>\n]+))?>|<@([A-Z0-9]+)>|<#([A-Z0-9]+)\|([^>\n]+)>|(https?:\/\/(?:(?!&[lg]t;)(?:\((?:[^()\s<>|]|\([^()\s<>|]*\))*\)|[^\s<>|)]|\)(?=(?:(?!&[lg]t;)[^\s<>|]){0,200}[\w/=&#%+-])))+(?<![.,;:]))|(?<![\w])~([^~\s][^~\n]*)~(?![\w])|<!(here|channel|everyone)(?:\|[^>\n]*)?>|<(?!(?:javascript|data|vbscript):)[^<>|\n]+\|([^>\n]+)>|!\[([^\]\n]*)\]\(((?:\/api\/file\?ref=|data:image\/|https?:\/\/)[^)\s]+)\)/g;
 
 const ENTITY: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&' };
 const unescape = (text: string) => text.replace(/&(?:lt|gt|amp);/g, e => ENTITY[e]!);
+const words = (text: string) => emojify(unescape(text));
 
 function spanOf(m: RegExpExecArray): Span {
   if (m[1] !== undefined) return { kind: 'code', text: unescape(m[1]) };
-  if (m[2] !== undefined) return { kind: 'bold', text: unescape(m[2]) };
-  if (m[3] !== undefined) return { kind: 'bold', text: unescape(m[3]) };
-  if (m[4] !== undefined) return { kind: 'italic', text: unescape(m[4]) };
-  if (m[5] !== undefined) return { kind: 'link', text: unescape(m[5]), href: unescape(m[6]!) };
+  if (m[2] !== undefined) return { kind: 'bold', text: words(m[2]) };
+  if (m[3] !== undefined) return { kind: 'bold', text: words(m[3]) };
+  if (m[4] !== undefined) return { kind: 'italic', text: words(m[4]) };
+  if (m[5] !== undefined) return { kind: 'link', text: words(m[5]), href: unescape(m[6]!) };
   if (m[9] !== undefined) return { kind: 'mention', id: m[9] };
-  if (m[10] !== undefined) return { kind: 'text', text: `#${unescape(m[11]!)}` };
-  if (m[12] !== undefined) return { kind: 'link', text: unescape(m[12]), href: unescape(m[12]) };
-  if (m[13] !== undefined) return { kind: 'strike', text: unescape(m[13]) };
+  if (m[10] !== undefined) return { kind: 'text', text: `#${words(m[11]!)}` };
+  if (m[12] !== undefined) return { kind: 'link', text: words(m[12]), href: unescape(m[12]) };
+  if (m[13] !== undefined) return { kind: 'strike', text: words(m[13]) };
   if (m[14] !== undefined) return { kind: 'text', text: `@${m[14]}` };
-  if (m[15] !== undefined) return { kind: 'text', text: unescape(m[15]) };
-  return { kind: 'link', text: unescape(m[8] ?? m[7]!), href: unescape(m[7]!) };
+  if (m[15] !== undefined) return { kind: 'text', text: words(m[15]) };
+  if (m[16] !== undefined) return /^https?:/.test(m[17]!) ? { kind: 'link', text: words(m[16]) || words(m[17]!), href: unescape(m[17]!) } : { kind: 'image', alt: words(m[16]), src: unescape(m[17]!) };
+  return { kind: 'link', text: words(m[8] ?? m[7]!), href: unescape(m[7]!) };
 }
 
 export function markdownSpans(text: string): Span[] {
   const out: Span[] = [];
   let at = 0;
   for (const m of text.matchAll(INLINE)) {
-    if (m.index > at) out.push({ kind: 'text', text: unescape(text.slice(at, m.index)) });
+    if (m.index > at) out.push({ kind: 'text', text: words(text.slice(at, m.index)) });
     out.push(spanOf(m));
     at = m.index + m[0].length;
   }
-  if (at < text.length) out.push({ kind: 'text', text: unescape(text.slice(at)) });
+  if (at < text.length) out.push({ kind: 'text', text: words(text.slice(at)) });
   return out;
 }
 
@@ -56,6 +61,7 @@ function fencedCode(lines: string[], i: number): { text: string; end: number } {
   }
   return { text: body.join('\n'), end: i };
 }
+const INDENT = /^\s*/;
 const ITEM = /^\s*(?:[-*•◦▪]|(\d+)[.)])\s+(.*)$/;
 const HEAD = /^#{1,6}\s+(.*)$/;
 const QUOTE = /^\s*(?:>|&gt;) ?(.*)$/;
@@ -92,10 +98,18 @@ function tableBlock(lines: string[], i: number): { block: Block; end: number } {
   return { block: { kind: 'table', head, rows }, end: j - 1 };
 }
 
+const indentOf = (line: string) => INDENT.exec(line)![0].replaceAll('\t', '    ').length;
+
+function innerList(lines: string[], i: number, base: number): { blocks: Block[]; end: number } {
+  let end = i;
+  while (end + 1 < lines.length && ITEM.test(lines[end + 1]!) && indentOf(lines[end + 1]!) > base) end++;
+  return { blocks: markdownBlocks(lines.slice(i, end + 1).join('\n')), end };
+}
+
 export function markdownBlocks(source: string): Block[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const out: Block[] = [];
-  let para: string[] = [];
+  let para: string[] = [], base = 0;
   const flush = () => {
     if (para.length) out.push({ kind: 'p', spans: markdownSpans(para.join('\n')) });
     para = [];
@@ -120,8 +134,18 @@ export function markdownBlocks(source: string): Block[] {
       i = code.end;
     } else if (item) {
       const ordered = item[1] !== undefined, last = out.at(-1), spans = markdownSpans(item[2]!);
-      if (last?.kind === 'list' && last.ordered === ordered) last.items.push(spans);
-      else out.push({ kind: 'list', ordered, start: ordered ? Number(item[1]) : 1, items: [spans] });
+      if (last?.kind === 'list' && indentOf(line) > base + 1) {
+        const nested = innerList(lines, i, base + 1), at = last.items.length - 1;
+        last.inner = Object.assign([...last.inner ?? []], { [at]: [...last.inner?.[at] ?? [], ...nested.blocks] });
+        i = nested.end;
+      } else if (last?.kind === 'list' && last.ordered === ordered) {
+        base = indentOf(line);
+        last.items.push(spans);
+      }
+      else {
+        base = indentOf(line);
+        out.push({ kind: 'list', ordered, start: ordered ? Number(item[1]) : 1, items: [spans] });
+      }
     } else if (head) {
       out.push({ kind: 'h', spans: markdownSpans(head[1]!) });
     } else if (line.trim()) {

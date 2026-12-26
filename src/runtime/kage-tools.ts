@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs'
 import { z } from 'zod'
 import { log } from './log.ts'
 import { cardLine } from '../core/thread-answer.ts'
+import { approvalCardBody, approvalCardText } from './approval-card.ts'
 import type { AfkCommand } from '../core/afk.ts'
 import type { Schedule } from '../core/cron.ts'
 import type { TuneArg } from './probe-jobs.ts'
@@ -24,6 +25,7 @@ import type { EventKind } from '../core/events.ts'
 import { slackPlain } from '../core/outbound.ts'
 import { changeRefusal } from './tools/slack-people.ts'
 import { slackTools } from './tools/slack-tools.ts'
+import { offered } from './tools/offered.ts'
 import { scheduleTools } from './tools/schedule-tools.ts'
 import { kageletTools } from './tools/kagelet-tools.ts'
 import { dbReadTools } from './tools/db-read-tools.ts'
@@ -36,6 +38,7 @@ import { browserTools } from './tools/browser-tools.ts'
 import { screenTools } from './tools/screen-tools.ts'
 import { phoneTools } from './tools/phone-tools.ts'
 import { profileTools } from './tools/profile-tools.ts'
+import { appTools, type AppHand } from './tools/app-tools.ts'
 import { googleTools } from './tools/google-tools.ts'
 import type { GoogleApi } from './google-api.ts'
 import type { FactKey, Source } from '../core/owner-profile.ts'
@@ -43,6 +46,7 @@ import type { ScreenRecorder } from './screen.ts'
 import { smsTools, type SmsCampaigns } from './tools/sms-tools.ts'
 import { answersInThread, SEEN_REACTION } from '../core/blocks.ts'
 import type { FollowDesk } from '../core/follow.ts'
+import type { WaChatDesk } from '../core/whatsapp.ts'
 import { clearFor, closedIn, followedPlace, postAsFollowed, type FollowedPlace } from './followed-place.ts'
 import { askedFirst, botTools, type BotManager } from './tools/bot-tools.ts'
 import { followTools } from './tools/follow-tools.ts'
@@ -65,6 +69,7 @@ export type ToolContext = {
   ownerAsks: () => Task[]
   turnIsOwners: () => boolean
   need: () => string | undefined
+  needId: () => string | undefined
   job: () => string | undefined
   ownerNow: (key: string) => boolean; ownerOnly: (a: Record<string, unknown>) => boolean; ownerActs: (a: Record<string, unknown>) => boolean; pingIn: (channel: string) => boolean
   name: string | undefined
@@ -106,10 +111,12 @@ export async function postAsKage(o: { title: string; bot: WebClient; user: WebCl
 }
 
 type SessionOptions = {
+  slack?: boolean
   appHolds?: () => boolean
+  markHandled?: (m: { thread: string; what: string; why: string }) => { text: string } | { refused: string }
+  cardPosted?: (c: { id: string; tool: string; channel: string; ts: string; body?: string }) => void
   appLater?: (id: string, post: () => Promise<void>) => void
-  cardOut?: (c: { id: string; tool: string; description: string; place: string; preview: string }) => void
-  askOwner?: (p: { id: string; tool: string; description: string; preview: string; where: string }) => Promise<void>
+  cardOut?: (c: { id: string; tool: string; description: string; place: string; preview: string }) => void; askOwner?: (p: { id: string; tool: string; description: string; preview: string; where: string }) => Promise<void>
   title: string
   bot: WebClient
   user: WebClient
@@ -121,21 +128,22 @@ type SessionOptions = {
   memory: { own: string; owner: string }
   schedules?: { add(j: NewJob): string | void | Promise<string | void>; remove(id: string): void; removeAnywhere?(id: string): string | undefined; list(): Schedule[]; tune?(id: string, t: TuneArg): string | void; hookUrl?(id: string): string | undefined; restore?(id: string): string | undefined; move?(id: string, to: string): string | undefined; measures?: { approve(id: string, command: string): string | undefined; forget(id: string): void } }
   afk?: (c: AfkCommand) => Promise<string>
-  follow?: FollowDesk
+  follow?: FollowDesk; waChat?: WaChatDesk
   turnSender?: () => Sender | undefined
   turn?: () => Task[]
-  ownerChannel?: () => string | undefined
-  kagelet?: string
-  persona?: { name: string; send: (to: string, text: string) => string; search: (a: { query?: string; around?: number }) => string; manage?: BotManager }
+  ownerChannel?: () => string | undefined; tellOwner?: (text: string) => void
+  kagelet?: string; persona?: { name: string; send: (to: string, text: string) => string; search: (a: { query?: string; around?: number }) => string; manage?: BotManager }
   dreaming?: string
   dreamLessons?: (a: DreamSend) => string
   flagKnowledge?: (f: NewFlag) => void
   report?: SessionReport
   issueLinks?: IssueLinks
+  tagWaits?: () => boolean
   kageletMemory?: ReturnType<typeof kageletMemory>
   dbRead?: { command: () => string | undefined; maxRows: number; timeoutMs?: number }
   dbRoutes?: { routes: () => Record<string, string>; teammateRoutes?: () => string[]; maxRows: number }
   kagelets?: { list(): string; manage(a: Manage, ask?: AskOwner): Promise<string> }
+  app?: AppHand
   settings?: { set(key: string, value: unknown): void }
   trust?: { mode: () => TrustMode; lines: () => TrustLine[] }
   approve?: (tool: string, description: string, input: Record<string, unknown>) => Promise<boolean>
@@ -148,10 +156,10 @@ type SessionOptions = {
   sms?: SmsCampaigns
   screen?: ScreenRecorder
   foreignAgents?: () => readonly string[]
-  onReport?: (r: { needs: string; output: string }) => void
+  onReport?: (r: { needs: string; output: string; summary: string }) => void
   message?: (to: string, text: string) => string
   toManager?: (needs: string) => string
-  tellKagelet?: (name: string, text: string, runNow: boolean) => string | Promise<string>
+  tellKagelet?: (name: string, text: string, runNow: boolean, askedIn?: { channel: string; thread_ts: string }, needId?: string) => string | Promise<string>
 }
 type Thread = {
   o: SessionOptions; Title: string; bot: WebClient; user: WebClient
@@ -161,7 +169,7 @@ type Thread = {
   sentForPeople: Map<string, SentForPeople>; footers: Map<string, Signer>; scheduledRun: Map<string, boolean>
   dmThread: Map<string, string>; links: Map<string, string>; asked: Set<string>
   names: Record<string, string>; seenIds: Set<string>; heldOnce: Set<string>
-  followed: FollowedPlace; latest?: Task; job?: string; need?: string; jobThread: string; where: string
+  followed: FollowedPlace; latest?: Task; job?: string; need?: string; needId?: string; jobThread: string; where: string
 }
 
 export function sessionTools(o: SessionOptions) {
@@ -186,14 +194,14 @@ export function sessionTools(o: SessionOptions) {
   const c: ToolContext = {
     o, Title, bot, user, s: z.string(), taskChannels, ownerTask, unanswered, askers, agents, sentForPeople, dmThread, links,
     react: (channel, ts, name) => react(t, channel, ts, name), post: (...a) => post(t, ...a), change: async (a, ping) => await changeRefusal(c, a) ?? change(t, a, ping), nameMentions: text => nameMentions(t, text),
-    names, append, ledger, filesOf, ownerAsks, turnIsOwners, jobRun: () => t.job !== undefined || t.need !== undefined, job: () => t.job, need: () => t.need, ownerNow, ownerOnly, ownerActs, pingIn, followed: t.followed, name: o.kagelet, unseenMention: (text, also) => unseenMention(t, text, also),
+    names, append, ledger, filesOf, ownerAsks, turnIsOwners, jobRun: () => t.job !== undefined || t.need !== undefined, job: () => t.job, need: () => t.need, needId: () => t.needId, ownerNow, ownerOnly, ownerActs, pingIn, followed: t.followed, name: o.kagelet, unseenMention: (text, also) => unseenMention(t, text, also),
   }
   const ownerRead = (a: Record<string, unknown>) => ownerOnly(a) && !agents.get(`${a.channel}:${a.thread_ts}`)
   const reads = o.kagelet || o.dreaming ? [] : slackReadTools(user, ownerRead)
-  const tools = [...slackTools(c), ...scheduleTools(c), ...kageletTools(c), ...dbReadTools(c), ...phoneTools(c), ...ownerTools(c), ...smsTools(c), ...browserTools(c), ...screenTools(c), ...dreamTools(c), ...reportTools(c), ...issueLinkTools(c), ...profileTools(c), ...googleTools(c), ...followTools(c), ...botTools(c), ...reads].filter(x => !o.persona || x.name !== 'reply').map(closedIn(t.followed, ownerActs)).map(askedFirst(c))
+  const tools = [...slackTools(c), ...scheduleTools(c), ...kageletTools(c), ...dbReadTools(c), ...phoneTools(c), ...ownerTools(c), ...smsTools(c), ...browserTools(c), ...screenTools(c), ...dreamTools(c), ...reportTools(c), ...issueLinkTools(c), ...profileTools(c), ...appTools(c), ...googleTools(c), ...followTools(c), ...botTools(c), ...reads].filter(offered(o.slack !== false)).filter(x => !o.persona || x.name !== 'reply').map(closedIn(t.followed, ownerActs)).map(askedFirst(c))
   return {
     tools,
-    instructions: instructions(Title, o.memory, !!o.browser, o.kagelet ? { kagelet: o.kagelet } : o.dreaming ? { dreaming: o.dreaming } : o.persona ? { bot: o.persona.name } : undefined),
+    instructions: instructions(Title, o.memory, !!o.browser, o.kagelet ? { kagelet: o.kagelet } : o.dreaming ? { dreaming: o.dreaming } : o.persona ? { bot: o.persona.name } : undefined, o.slack !== false),
     profile: o.profile && (() => ownerProfileLines(o.profile!.block())),
     onTask: (m: Task) => onTask(t, m),
     askOwner: (p: { id: string; tool: string; description: string; preview: string; thread?: { channel: string; thread_ts: string } }) => askOwner(t, p),
@@ -309,6 +317,7 @@ function onTask(t: Thread, m: Task) {
   t.followed.heard(m)
   t.job = m.job
   t.need = m.need?.name
+  t.needId = m.need?.id
   t.jobThread = key
   askers.set(key, teammateOf(m.content))
   scheduledRun.set(key, m.scheduled === true)
@@ -320,27 +329,25 @@ function onTask(t: Thread, m: Task) {
   links.set(key, m.meta.permalink || m.meta.place)
 }
 
-const CARD_MAX = 2500
-
-export function approvalCardText(c: { tool: string; where: string; description: string; preview: string }) {
-  const cut = c.preview.length > CARD_MAX ? `${c.preview.slice(0, CARD_MAX)}\n... ${c.preview.length - CARD_MAX} more chars NOT shown. Deny unless you checked it in the terminal.` : c.preview
-  return `*Approve?* ${c.tool.replace(/^mcp__(.+__)?/, '').replaceAll('_', ' ')} · ${c.where}${c.description ? `\n${c.description}` : ''}\n\`\`\`${cut}\`\`\`\nReply \`yes\` or \`no\` in this thread`
-}
-
 async function askOwner(t: Thread, p: { id: string; tool: string; description: string; preview: string; thread?: { channel: string; thread_ts: string } }) {
   const { o, bot, append } = t
   if (o.askOwner) return o.askOwner({ id: p.id, tool: p.tool, description: p.description, preview: p.preview, where: t.where })
   const description = slackPlain((p.description.length > 400 ? `${p.description.slice(0, 400)}...` : p.description).replaceAll('```', "'''").replace(/\s*\n\s*/g, ' '))
   const preview = p.preview.replaceAll('```', "'''")
+  const card = { where: t.where, description, preview }
   const toSlack = async () => {
-    const r = await bot.chat.postMessage({ channel: o.botDm(), text: approvalCardText({ tool: p.tool, where: t.where, description, preview }) })
+    const r = await bot.chat.postMessage({ channel: o.botDm(), text: approvalCardText({ tool: p.tool, ...card }) })
     append('posted', [o.botDm(), r.ts!, 'card', p.id])
+    o.cardPosted?.({ id: p.id, tool: p.tool, channel: o.botDm(), ts: r.ts!, body: approvalCardBody(card) })
   }
   if (o.appHolds?.() && o.appLater) o.appLater(p.id, toSlack)
   else await toSlack()
   o.cardOut?.({ id: p.id, tool: p.tool, description, place: t.where, preview })
   if (p.thread && !t.followed.in(p.thread.channel)) void bot.chat.postMessage({ channel: p.thread.channel, thread_ts: p.thread.thread_ts, text: cardLine(p.tool), unfurl_links: false }).then(
-    m => append('posted', [p.thread!.channel, m.ts!, 'card-line', `${p.thread!.channel}:${p.thread!.thread_ts}`]),
+    m => {
+      append('posted', [p.thread!.channel, m.ts!, 'card-line', `${p.thread!.channel}:${p.thread!.thread_ts}`])
+      o.cardPosted?.({ id: p.id, tool: p.tool, channel: p.thread!.channel, ts: m.ts! })
+    },
     e => log('could not show the card in the thread', e?.data?.error ?? e),
   )
 }

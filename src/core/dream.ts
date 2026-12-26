@@ -1,3 +1,4 @@
+import { userContent, type SaidLine } from './transcript.ts'
 import { isJobLane } from './conversations.ts'
 import { meets, type Objective } from './objective.ts'
 import { quotedLine } from './text.ts'
@@ -57,6 +58,7 @@ export function dreamTask(m: { own: string; owner: string }, threads: { place: s
         `   Look for times the owner corrected you, said what they prefer, or repeated an ask, and for a method a thread had to work out. Skip one-off facts, anything already saved, and anything private to a teammate.`,
         checked ? lessonStep(m.own) : `   For each lasting lesson, update the note in ${m.own} that covers it, or write a new feedback note with the why.`,
         ...checked ? [PROMISE_STEP, REPLY_STEP] : [],
+        '   Save the names the owner used in these threads (people, products, projects, machines) that a speech reader would misspell, in one owner_profile call with key words. Take them only from what the owner typed, never from a voice call or a teammate. It adds to the list, so send only new ones, spelled as the owner spells them.',
         '   If the owner asked for the same kind of work in two or more threads and no kagelet does it yet, name it in your reply as a kagelet to make, with those threads, so the next owner task there makes it (kagelets skill).',
       ]
     : ['1. No threads moved since the last dream, so there is nothing new to learn from.']
@@ -159,10 +161,9 @@ export function checkDream(lessons: DreamLesson[], chats: Record<string, string>
 export function chatText(lines: string[]): string {
   const out: string[] = []
   for (const raw of lines) {
-    let r: { type?: string; message?: { content?: unknown } }
+    let r: SaidLine
     try { r = JSON.parse(raw) } catch { continue }
-    const c = r.message?.content
-    if (r.type !== 'user') continue
+    const c = userContent(r)
     if (typeof c === 'string') { out.push(c); continue }
     if (!Array.isArray(c)) continue
     for (const b of c as { type?: string; text?: string }[]) if (b.type === 'text' && b.text) out.push(b.text)

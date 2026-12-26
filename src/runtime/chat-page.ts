@@ -1,22 +1,24 @@
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AppCard, ChatCursor, ChatEntry } from '../core/app-contract.ts'
+import type { AppCard, ChatCursor, ChatEntry, FileFacts } from '../core/app-contract.ts'
 import { chatEntries, maskSecrets, ranOn, type Ran } from '../core/chat.ts'
+import { canAlwaysAllow } from '../core/kagelets/kagelet.ts'
 import { approvalPreview, cardTitle } from '../core/preview.ts'
 import { heldCommand } from '../core/held.ts'
 import { appToken, linkToken, readToken } from './owner-key.ts'
 import type { OwnerNote } from './owner-notes.ts'
 import { linesBefore, newLines } from './transcript-tail.ts'
+import { factsOf } from './file-facts.ts'
 
 const TAIL = 1_000_000
 const MOST = 32_000_000
 const sizeOf = (file: string) => { try { return statSync(file).size } catch { return 0 } }
-export type ChatPage = { entries: ChatEntry[]; next: number; from: number; prev?: string; ran?: Ran }
+export type ChatPage = { entries: ChatEntry[]; next: number; from: number; prev?: string; files?: Record<string, FileFacts>; ran?: Ran }
 
 const SESSION_ID = /^[\w-]{1,80}$/
 
-function predecessorOf(file: string, session: string): string | undefined {
+export function predecessorOf(file: string, session: string): string | undefined {
   let fd: number | undefined
   try {
     fd = openSync(file, 'r')
@@ -107,7 +109,13 @@ export function earlierPage(file: string, before: number, mask: (s: string) => s
 const leaves = (v: unknown): string[] => typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(leaves) : []
 
 type Masking = { ownerKey: string; secrets: object }
-type Reader = Masking & { project: string; shots?: string; idOf: (key: string) => string | undefined; keys: () => string[] }
+
+export const refsIn = (entries: readonly ChatEntry[]): string[] => entries.flatMap(e => {
+  if (e.kind === 'asked') return (e.files ?? []).flatMap(f => (f.ref ? [f.ref] : []))
+  if (e.kind === 'sent') return e.ref ? [e.ref] : []
+  return e.kind === 'result' ? e.shots ?? [] : []
+})
+type Reader = Masking & { project: string; shots?: string; files?: string; idOf: (key: string) => string | undefined; keys: () => string[] }
 const knownTo = (o: Masking, keys: string[]) => [...leaves(o.secrets), o.ownerKey, readToken(o.ownerKey), appToken(o.ownerKey), ...[...new Set(keys)].map(k => linkToken(o.ownerKey, k))]
 
 export function chatReader(o: Reader) {
@@ -120,7 +128,8 @@ export function chatReader(o: Reader) {
     const save = o.shots ? shotSaver(o.shots) : undefined
     const page = at && 'before' in at ? earlierPage(file, at.before, mask, save) : at && 'tail' in at ? chatPage(file, undefined, mask, save) : chatPage(file, at?.after, mask, save)
     const prev = page.from === 0 ? predecessorOf(file, session) : undefined
-    return { session, ...page, ...(prev && { prev }) }
+    const facts = o.files ? factsOf(o.files, refsIn(page.entries)) : {}
+    return { session, ...page, ...(prev && { prev }), ...(Object.keys(facts).length && { files: facts }) }
   }
 }
 
@@ -132,7 +141,7 @@ export function cardList(o: Masking & { open: () => OpenCard[]; placeOf?: (key: 
     return open.map(({ input, ...c }) => {
       const kind = c.tool === 'Bash' ? heldCommand(String(input.command ?? '')) : undefined
       const place = o.placeOf?.(c.key)
-      return { ...c, preview: mask(approvalPreview(c.tool, input)), always: c.tool === 'Bash' && c.key.includes('#side-kagelet-'), title: mask(cardTitle(c.tool, input)), ...kind && { kind }, ...place && { place: mask(place) } }
+      return { ...c, preview: mask(approvalPreview(c.tool, input)), always: c.tool === 'Bash' && c.key.includes('#side-kagelet-') && canAlwaysAllow(String(input.command ?? '')), title: mask(cardTitle(c.tool, input)), ...kind && { kind }, ...place && { place: mask(place) } }
     })
   }
 }
@@ -140,7 +149,7 @@ export function cardList(o: Masking & { open: () => OpenCard[]; placeOf?: (key: 
 export function noteList(o: Masking & { list: () => OwnerNote[]; keys: () => string[] }) {
   return (): OwnerNote[] => {
     const known = knownTo(o, o.keys())
-    return o.list().map(n => ({ at: n.at, text: maskSecrets(n.text, known), kind: n.kind }))
+    return o.list().map(n => ({ at: n.at, text: maskSecrets(n.text, known), kind: n.kind, ...(n.reason && { reason: n.reason }) }))
   }
 }
 

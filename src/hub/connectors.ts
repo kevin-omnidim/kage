@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import type { WebClient } from '@slack/web-api'
 import { log, logRef } from '../runtime/log.ts'
 import { connectEmail } from '../connectors/email.ts'
+import { appDeliveries } from '../connectors/github-app.ts'
 import { connectGithub } from '../connectors/github.ts'
 import { approveSetting } from '../core/github-approve.ts'
 import { fixSetting } from '../core/github-fix.ts'
@@ -40,7 +41,8 @@ type Options = {
   deliver: (c: Conversation, task: Task, place: string, lane?: Lane, by?: string) => Delivery
   placeOf: (key: string) => string; failed: (m: ToSession) => void; verdict?: (id: string, behavior: 'allow' | 'deny') => void
   posted: (cells: string[], kind: string) => void; cardOpen: (key: string) => boolean
-  schedules: Parameters<typeof startJobEvents>[0]['schedules']; event: Parameters<typeof startJobEvents>[0]['event']; ledgers: Parameters<typeof startJobEvents>[0]['ledgers']; tripwires: Config['tripwires']
+  off: () => boolean; appChat: (words: string) => { key: string } | { refused: string }
+  schedules: Parameters<typeof startJobEvents>[0]['schedules']; event: Parameters<typeof startJobEvents>[0]['event']; ledgers: Parameters<typeof startJobEvents>[0]['ledgers']; tripwires: Config['tripwires']; shared?: () => readonly string[]
 }
 
 export function startConnectors(o: Options) {
@@ -50,7 +52,7 @@ export function startConnectors(o: Options) {
   const email = connectEmail({
     mail: { ...conn.email, teammateEmails: o.emails, accessKeyId: secrets.aws?.accessKeyId, secretAccessKey: secrets.aws?.secretAccessKey }, saved: store, name: NAME, nameOf: slack.nameOf, deliver, inbox, dir: DIR,
     notify: text => void o.say(text),
-    failed: task => void o.say(startFailedNote(task.meta.place, d.lastStartError())),
+    failed: task => void o.say(startFailedNote(whereOf(task), d.lastStartError())),
   })
   const voice = connectVoice({
     voice: { ...conn.voice, token: secrets.voiceToken }, name: NAME, deliver,
@@ -63,7 +65,7 @@ export function startConnectors(o: Options) {
 
   const url = wahaUrl(conn.whatsapp?.wahaUrl)
   const clock = bridgeClock({
-    on: !!whatsapp, minutes: conn.whatsapp?.checkMinutes, look: () => wahaSeen(url, secrets.waha!.WAHA_API_KEY!), at: { url, qr: `${CODE}/waha/qr.sh` }, state: store, notify: slack.notifyOwner,
+    on: !!whatsapp, minutes: conn.whatsapp?.checkMinutes, look: () => wahaSeen(url, secrets.waha!.WAHA_API_KEY!), at: { url, qr: `${CODE}/waha/qr.sh` }, state: store, notify: slack.notifyOwner, heard: whatsapp?.catchUp,
   })
 
   const sms = startSms(o)
@@ -71,14 +73,17 @@ export function startConnectors(o: Options) {
     web: { ...conn.web, token: secrets.webToken }, name: NAME, dir: DIR, deliver, verdict: o.verdict ?? (() => {}),
     failed: task => void o.say(startFailedNote(task.meta.place, d.lastStartError())),
   })
-  const jobs = startJobEvents({ store, inbox, ping: o.ping, notify: text => void o.say(text), schedules: o.schedules, event: o.event, ledgers: o.ledgers, tripwires: o.tripwires })
+  const jobs = startJobEvents({ store, inbox, ping: o.ping, notify: text => void o.say(text), schedules: o.schedules, event: o.event, ledgers: o.ledgers, tripwires: o.tripwires, shared: o.shared })
 
   const replies = {
-    voice: (key: string, text: string) => { if (!meeting?.say(key, text)) voice?.reply(key, text) },
-    wa: (key: string, text: string) => void whatsapp?.send(key, text).catch(e => log('whatsapp send failed in', logRef(key), e)),
+    voice: (key: string, text: string) => { if (!meeting?.say(key, text) && voice?.reply(key, text) === false) void o.say(ownerLines.callOver(text)) },
+    wa: (key: string, text: string, read?: Task[]) => void whatsapp?.send(key, text, read?.flatMap(t => t.source?.startsWith('wa:') ? [t.source] : [])).catch(e => {
+      log('whatsapp send failed in', logRef(key), e)
+      void o.say(ownerLines.whatsappSendFailed(whatsapp?.chatWords(key.slice('wa:'.length)) ?? placeOf(key), e))
+    }),
     mail: (key: string, text: string) => void email?.send(key, text).catch(e => {
       log('mail reply failed', logRef(key), e)
-      void o.say(ownerLines.emailReplyFailed(placeOf(key), e))
+      void o.say(ownerLines.emailReplyFailed(email?.threadWords(key) ?? placeOf(key), e))
     }),
     sms: (key: string, text: string) => void sms?.connector.reply(key, text),
     gh: (key: string, text: string) => void github?.comment(key, text),
@@ -89,7 +94,20 @@ export function startConnectors(o: Options) {
     return ({ slack: slack.replay, github: github?.replay, meeting: meeting?.replay, whatsapp: whatsapp?.replay, sms: sms?.connector.replay, hook: jobs.replay } as Record<string, ((source: string, payload: string) => Promise<unknown>) | undefined>)[connector]
   }
 
-  return { github, meeting, email, voice, siri, whatsapp, sms, web, replies, replayOf, jobs, clock }
+  const whereOf = (t: Task) => {
+    if (t.meta.channel === 'whatsapp' && whatsapp) return whatsapp.chatWords(t.meta.thread_ts)
+    return t.meta.channel === 'email' && email ? email.threadWords(t.meta.thread_ts) : t.meta.place
+  }
+  const waChat = (key: string) => whatsapp && key.startsWith('wa:') ? { takeOver: () => whatsapp.takeOver(key.slice('wa:'.length)), stop: () => whatsapp.stopAnswering(key.slice('wa:'.length)) } : undefined
+  const taskOver = (t: Task, well: boolean) => { if (t.meta.channel === 'whatsapp') whatsapp?.taskOver(t.meta.thread_ts, t.source ?? '', well) }
+
+  return { github, meeting, email, voice, siri, whatsapp, sms, web, replies, replayOf, jobs, clock, taskOver, whereOf, waChat }
+}
+
+function appSiri({ appChat }: Options, words: string): string {
+  const got = appChat(siriWords(words))
+  if ('refused' in got) throw new Error(got.refused)
+  return got.key
 }
 
 function startSiri(o: Options) {
@@ -97,7 +115,9 @@ function startSiri(o: Options) {
   const dm = slack.ids.botDm
   return connectSiri({
     siri: { ...conn.siri, token: secrets.siriToken },
+    off: o.off,
     async start(words) {
+      if (o.off()) return appSiri(o, words)
       const head = await bot.chat.postMessage({ channel: dm, text: `:studio_microphone: ${siriTitle(words)}` })
       const key = `${dm}:${head.ts}`
       o.posted([dm, head.ts!, 'bot', key], 'notice:siri')
@@ -113,7 +133,7 @@ function startGithub(o: Options) {
   const gh = conn.github, app = gh?.app, approve = approveSetting(gh?.approve), fix = fixSetting(gh?.fix)
   const github = app && gh?.login && gh.userId && secrets.githubSecret && secrets.githubAppKey ? connectGithub({ startError: () => d.lastStartError(),
     saved: store, botDm: slack.ids.botDm, ownerId: gh.userId, ownerLogin: gh.login, accounts: gh.accounts?.length ? gh.accounts : [gh.login],
-    app: { id: app.id, slug: app.slug, key: secrets.githubAppKey }, secret: secrets.githubSecret, port: gh.port || PORTS.github,
+    app: { id: app.id, slug: app.slug, key: secrets.githubAppKey }, secret: secrets.githubSecret, port: gh.port || PORTS.github, missed: appDeliveries({ id: app.id, key: secrets.githubAppKey }),
     post: (text, thread) => bot.chat.postMessage({ channel: slack.ids.botDm, text, ...(thread && { thread_ts: thread }) }).then(r => r.ts, e => { log('github post failed', e); return undefined }),
     deliver: (c, task, place) => deliver(c, task, place),
     notify: text => void o.say(text),
@@ -151,14 +171,14 @@ function meetbot(o: Options, port: number) {
 }
 
 function startWhatsapp(o: Options) {
-  const { secrets, conn, slack, DIR, NAME, inbox, deliver, failed } = o
+  const { secrets, conn, slack, DIR, NAME, inbox, deliver, failed, store } = o
   return conn.whatsapp?.on !== false && secrets.waha?.WAHA_API_KEY ? startWhatsApp({
-    dir: DIR, name: NAME, owner: slack.ownerName, waha: secrets.waha, whatsapp: conn.whatsapp ?? {}, inbox,
-    notify: text => void slack.notifyOwner(text),
+    dir: DIR, name: NAME, owner: slack.ownerName, waha: secrets.waha, whatsapp: conn.whatsapp ?? {}, inbox, saved: store,
+    notify: slack.notifyOwner,
     memory: conn.whatsapp?.memory || `${DIR}/wa-notes`, ownerAnswer: o.ownerAnswer, ownerSpoke: o.ownerSpoke,
     onTask(t) {
       const task = taskAsOwner({
-        content: t.content,
+        content: t.content, said: t.said,
         meta: { channel: 'whatsapp', thread_ts: t.chat, place: t.place, permalink: '' },
         origin: { channel: 'whatsapp', ts: t.chat }, ...(t.source && { source: t.source }),
       })

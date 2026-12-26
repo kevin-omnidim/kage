@@ -14,18 +14,18 @@ node -e "import('./core/config.ts').then(m => console.log(m.KEYS.map(k => k.path
 
 ## Who may change a setting
 
-Only your own terminal runs `kage config set`: it refuses inside a Kage session. No session reads `secrets.json` or an env file, and none writes `config.json`. In your own task, a session changes a setting with `set_setting`. Limits, models, AFK, Jev thresholds (0.3 or more) and ports (1024 to 65535) apply at once. People, any `command`, a connector turned on, the browser block list, and every other `harness` key wait for your yes on a card. Tokens cannot be set that way.
+Only your own terminal runs `kage config set`: it refuses inside a Kage session. No session reads `secrets.json` or an env file, and none writes `config.json`. In your own task, a session changes a setting with `set_setting`. Limits, models, AFK, Jev thresholds (0.3 or more), ports (1024 to 65535), the talk's voice and language, and app notifications apply at once. People, any `command`, a connector turned on, the browser block list, and every other `harness` key wait for your yes on a card. Tokens cannot be set that way.
 
 ## Slack and identity
 
 | Setting | Default | Effect |
 |---|---|---|
-| `slack.app` | required in Socket Mode | secrets.json. The `xapp-` token for Socket Mode. `kage slack save` writes it. |
-| `slack.signing` | required over HTTP | secrets.json. The app's signing secret (Basic Information > App Credentials). `kage slack save` asks for it in place of the app token when Slack is set to HTTP, and keeps the other one. Over HTTP, Kage refuses every request Slack did not sign, and every request whose timestamp is more than 5 minutes from now. |
+| `slack.app` | needed for Slack in Socket Mode | secrets.json. The `xapp-` token for Socket Mode. `kage slack save` writes it. |
+| `slack.signing` | needed for Slack over HTTP | secrets.json. The app's signing secret (Basic Information > App Credentials). `kage slack save` asks for it in place of the app token when Slack is set to HTTP, and keeps the other one. Over HTTP, Kage refuses every request Slack did not sign, and every request whose timestamp is more than 5 minutes from now. |
 | `slack.transport` | `auto` | How Slack reaches Kage: `socket` (Socket Mode, a connection Kage opens, so it needs no public address), `http` (Slack calls Kage's `/slack` route on port 8796), or `auto`: HTTP when `slack.signing` is set and the hub has a public HTTPS route (`slack.publicUrl`, or the Slack route `kage tunnel on` opened), otherwise Socket Mode. Over HTTP, a delivery Slack retries makes one task, and Kage reads the channels it watches again at each start. To move an install to HTTP, run `kage config set slack.transport http`, then `kage slack save` with the signing secret. |
 | `slack.publicUrl` | none | The public HTTPS URL that reaches Kage's `/slack` route, when something other than `kage tunnel` serves it (a reverse proxy on a server). With `slack.signing` set, it makes `auto` take HTTP. |
-| `slack.user` | required | secrets.json. The `xoxp-` token. Its owner is Kage's owner: the only person with full access. Others drive Kage only with the limits below (`people`, email, voice). |
-| `slack.bot` | required | secrets.json. The `xoxb-` token Kage posts with. |
+| `slack.user` | needed for Slack | secrets.json. The `xoxp-` token. Its owner is Kage's owner: the only person with full access. Others drive Kage only with the limits below (`people`, email, voice). |
+| `slack.bot` | needed for Slack | secrets.json. The `xoxb-` token Kage posts with. |
 | `name` | `kage` | The word you tag (`@kage`), the tmux session name, and the label on posts. |
 | `owner.channel` | `slack` | Where Kage's messages to you go: `slack` (the DM with Kage) `whatsapp` (your own "message yourself" chat, which needs the WhatsApp bridge), or `app` (the Kage app). With `app`, notes and approval cards wait in the app while a window of it is open, and go to the Slack DM when none is, when you are AFK, or when a card is still open after 5 minutes. A note the app has not shown by the time the window closes goes to Slack too. These always go straight to Slack: AFK notices, the P0 call and DM, Slack-down notices and connector alerts. A thread that teammates are in still replies where it lives. If a WhatsApp send fails, or the message holds something that looks like a key, it goes to Slack instead. Each approval card also comes to WhatsApp with a code: reply `yes 4821` or `no 4821` in that chat, or answer the card in Slack, and the first answer counts. Your commands stay in the Slack DM. |
 | `people.teammates` | empty | Everyone besides you who may task Kage, one entry each: `{ "user": "<Slack user id>", "email": "<address>", "trusted": true }`. An entry needs a `user`, an `email`, or both. A `user` may tag Kage in Slack. An `email` may write to Kage's address. `trusted` (only with a `user`) lets their tasks, and their agents' tasks, use your claude.ai connectors and other MCP tools. Secrets, your memory, your browser and one-way steps stay as for any teammate. Use `kage person add <person>`, with `--trusted` to trust them. |
@@ -71,7 +71,7 @@ A monitoring app (AWS Chatbot, Grafana, PagerDuty) can wake Kage with no tag. On
 | `kagelets.measureMinutes` | `60` | How often Kage runs each kagelet's and each job's measure, with no model. Each run reads the latest number. |
 | `kagelets.release` | `rules` | Who answers a held shell step of a `tools: all` kagelet that no `allow:` line covers. `rules`: you, each time. `shadow`: you still answer each one, and a cheap model also gives its own run or hold call on the low-stakes ones, saved next to your answer in the `card-verdicts` ledger, so you can see how often it agrees with you before you let it act (#542). `review`: that model may let a low-stakes one run (a local delete, a forced push to a branch that is not protected, a git step that drops work), but only for a kind of step where its run calls earned your agreement (the three `kagelets.review*` settings below). Every prod, customer, money or access step still comes to you. |
 | `kagelets.reviewsPerDay` | `10` | At `review`, the most run calls the reviewer makes per kagelet a day: steps it lets run, and run calls on a kind it has not earned yet. A hold call does not count. Past it, they come to you. At `shadow`, the most it reviews per kagelet a day. |
-| `kagelets.reviewModel` | `haiku` | The model the reviewer asks. |
+| `kagelets.reviewModel` | `haiku` | The model the reviewer and the draft check ask. |
 | `kagelets.reviewMinVerdicts` | `20` | At `review`, the reviewer may let a kind of step run only after you answered at least this many of its run calls on that kind. Until then each of its run calls goes to your card, so your answer becomes the next piece of evidence (#542). |
 | `kagelets.reviewMinAgreement` | `0.95` | At `review`, how often you must have agreed with its run calls on a kind, counted with a margin for small samples (a one-sided 95% Wilson bound). At `0.95`, 52 agreeing calls of 52 is the least that passes, one no needs about 87 calls, and `1` never passes. |
 | `kagelets.reviewEvidenceDays` | `30` | When your newest answer on a kind is older than this, the kind goes back to cards by itself. A released step makes no card, so this is a spot check: the next card renews the evidence. |
@@ -114,11 +114,13 @@ A monitoring app (AWS Chatbot, Grafana, PagerDuty) can wake Kage with no tag. On
 
 With `harness.sandbox` on, a session's shell runs in an OS sandbox. `aws ssm start-session` makes its API call through the sandbox's proxy, then starts `session-manager-plugin`, which opens its own websocket and ignores that proxy. So it hangs inside a session. Kage fixes this for every host, account and region with no setup: whatever `ssh` does in your terminal also works in an owner thread, and `~/.ssh/config` needs nothing from Kage.
 
-Only a Slack session you have written in gets a relay token (`KAGE_SSM_TOKEN`), the socket path (`KAGE_SSM_SOCK`) and a PATH that starts with Kage's own folder `src/cli/ssm-plugin-shim`. That folder holds a stand-in `session-manager-plugin`. The aws CLI runs it, and it sends aws's arguments to the hub over a unix socket (`ssm.sock` in the config folder, mode 600). A session only teammates or agents have written in gets none, unless its thread is on the `kage relay allow` list below. Email, WhatsApp, voice and kagelet sessions get none either. The hub refuses them.
+Only a Slack session you have written in, or your chat in the Kage app, gets a relay token (`KAGE_SSM_TOKEN`), the socket path (`KAGE_SSM_SOCK`) and a PATH that starts with Kage's own folder `src/cli/ssm-plugin-shim`. That folder holds a stand-in `session-manager-plugin`. The aws CLI runs it, and it sends aws's arguments to the hub over a unix socket (`ssm.sock` in the config folder, mode 600). A session only teammates or agents have written in gets none, unless its thread is on the `kage relay allow` list below. Email, WhatsApp, voice and kagelet sessions get none either. The hub refuses them.
 
 The hub then runs the real `session-manager-plugin` outside the sandbox with exactly those arguments, and passes the bytes both ways. It runs only a `StartSession` call whose stream URL is `wss://ssmmessages.<region>.amazonaws.com` (or the `.com.cn` host) and whose endpoint is `https://ssm.<region>.amazonaws.com`. It allows 8 relays at once. It logs the region, the instance id and the exit of each, never the token, the stream URL or the traffic. The hub finds the real plugin once at start in its own PATH, so install it where the hub's PATH sees it. `kage doctor` notes when it is missing. The stand-in needs `node` on the session's PATH.
 
-Your own message opens the relay in any Slack thread, a teammate's included. While a turn runs for you alone, the hub lets its relays through. Once a teammate's message joins that turn, the hub refuses the next relay, and a relay already open runs to the end of the turn. When the turn ends, the hub cuts every relay that turn opened, so a tunnel left in the background never reaches a teammate's later turn. A turn that carries a teammate's message runs at their trust and gets no relay. To let a thread use the relay on a teammate's turns too, run `kage relay allow <place or key>` in your own terminal. `kage relay deny <same>` removes it and cuts its live token, and `kage relay list` shows the keys. To open it for every thread in a channel, the ones there now and the ones started later, run `kage relay allow channel <#name or channel id>`, and `kage relay deny channel <same>` to close it. A channel is a public or private channel Kage already has a thread in, never a DM or a group DM. While a channel is listed, a deny of one of its threads is refused: deny the channel. The list holds thread keys and channel ids. A listed thread's scheduled jobs, which run in their own job lanes, use the relay too. A kagelet, any other lane of the thread and every non-Slack session stay refused. The hub checks the list again on every connection. A session that is already running keeps its old env: it gets the token at its next start.
+A chat in the Kage app opens it too, but only while everything in the chat's running session came from the app on your computer: each message you typed, each card you allowed. A message or a yes from a phone, a call, Slack or WhatsApp closes it at once and cuts an open tunnel. So does a scheduled job, or work that Kage carries on after a restart or a usage limit. That chat then stays closed until its session ends, which happens after a quiet time. To go on right away, start a new chat on the computer. A tunnel is cut when its turn ends.
+
+Your own message opens the relay in any Slack thread, a teammate's included. While a turn runs for you alone, the hub lets its relays through. Once a teammate's message joins that turn, the hub refuses the next relay, and a relay already open runs to the end of the turn. When the turn ends, the hub cuts every relay that turn opened, so a tunnel left in the background never reaches a teammate's later turn. A turn that carries a teammate's message runs at their trust and gets no relay. To let a thread use the relay on a teammate's turns too, run `kage relay allow <place or key>` in your own terminal. `kage relay deny <same>` removes it and cuts its live token, and `kage relay list` shows the keys. To open it for every thread in a channel, the ones there now and the ones started later, run `kage relay allow channel <#name or channel id>`, and `kage relay deny channel <same>` to close it. A channel is a public or private channel Kage already has a thread in, never a DM or a group DM. While a channel is listed, a deny of one of its threads is refused: deny the channel. The list holds thread keys and channel ids. A listed thread's scheduled jobs, which run in their own job lanes, use the relay too. A kagelet, any other lane of the thread and every other non-Slack session stay refused. The hub checks the list again on every connection. A session that is already running keeps its old env: it gets the token at its next start.
 
 ## Database reads by named route
 
@@ -205,7 +207,7 @@ If an open issue already has the same fingerprint, the card offers one `seen aga
 
 | Setting | Default | Effect |
 |---|---|---|
-| `waiting.expireHours` | `72` | A question that waited this long with no answer is dropped. The next daily note names it once under "Dropped", and a reply in its thread opens it again. |
+| `waiting.expireHours` | `72` | A question that waited this long with no answer is dropped. The next daily note names it once under "Dropped", and a reply in its thread opens it again. If the question was whether to stop a job, Kage pauses that job, and the note says how to bring it back. |
 
 The daily note leads with your inbox: every question still waiting on you, newest first, numbered. When Kage wrote a draft answer for you, such as for a teammate's question while you were away, the draft shows under the item. Reply `send 2` in your DM with Kage to post item 2's draft in its Slack thread as Kage, or `skip 2` to drop the item. The numbers are the ones the last daily note showed. An item answered since then is refused. Under the inbox, the note lists what you said you would do that day, as the nightly dream found it in your own words. When a draft copies one of your past replies, that reply shows under the draft. The note also lists each time a teammate mentioned you in a channel Kage is in and you have not posted in that thread, or at the top of that channel, for 2 hours, up to 3 days back, once. Reactions and DMs do not count as an answer yet.
 
@@ -248,7 +250,7 @@ What `kage app` opens in your browser.
 
 | Setting | Default | Effect |
 |---|---|---|
-| `app.port` | `8798` | The port the app listens on, on this computer only. Change it when another program holds `8798`, then run `kage app stop` and `kage app`. |
+| `app.port` | not set | The port the app listens on, on this computer only. When it is not set, Kage tries `8798`, and takes another free port if something else holds it, such as the Kage of another account. It remembers that port in the file `app.port` in your Kage folder. When you set it, Kage uses that port only and says so if another program holds it. |
 | `app.notifications` | on | Whether the Mac app shows a desktop notification when Kage needs you. The app's Settings page and its first run change it. |
 
 ## Connect Google, GitHub and Slack from the app
@@ -294,7 +296,7 @@ One tunnel serves every Kage port another machine needs (#492). Public routes us
 
 | Route | Who calls it | Reach |
 |---|---|---|
-| github | the Kage GitHub App's webhook, once `kage connector on github` made the app | public at `https://<machine>.<tailnet>.ts.net:8443/github` |
+| github | the Kage GitHub App's webhook, once `kage connector on github` made the app. Each minute Kage also asks GitHub for the events it could not deliver, up to a day back | public at `https://<machine>.<tailnet>.ts.net:8443/github` |
 | voice | the voice agent, when `voiceToken` is set | public at `/mcp` and `/voice` |
 | hooks | job webhooks, when `tripwires.hookPort` is set | public at `/hook/<job>` |
 | meeting | the meeting bot, when `meetingToken` is set | your tailnet only, at `<machine>.<tailnet>.ts.net:<port>` |
@@ -343,6 +345,8 @@ Email is on when `connectors.email.address`, `connectors.email.queue` and `conne
 | `aws.accessKeyId`, `aws.secretAccessKey` | none | secrets.json. AWS keys for SQS and SES. |
 | `connectors.email.region` | `us-west-1` | Their region. |
 | `connectors.email.on` | on | `false` is the kill switch. |
+
+If a listed person writes to Kage alone and leaves out its name, Kage does nothing and tells you privately, with the sender and the subject. A mail with other people on it stays silent.
 
 ## Voice and calls
 
@@ -406,6 +410,23 @@ The answer is JSON: `{"state", "say"}`. Siri speaks `say`. `state` is one of the
 | bad | No words, or more than 2000 characters (HTTP 400) | Try again. |
 
 A wrong token gets a bare 401. The hub logs one `siri ask: <state> in <ms> ms` line per ask, never the words, and `kage status` shows when Siri last asked. On tmux panes the hub sees no turn end, so every ask answers `working`.
+
+## Talk to Kage out loud
+
+The Kage app has a call button in its message box. Setup and what to expect are in [docs/talk.md](talk.md). A change applies to the next talk and restarts nothing.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `talk.on` | on | `false` hides the call button and refuses every talk. |
+| `talk.voice` | `aiden` with a host, `mac` without | `mac` is this Mac's own voice. `aiden`, `ryan`, `eric`, `dylan`, `uncle_fu`, `vivian`, `serena`, `sohee` and `ono_anna` run on `talk.host`. With no host, Kage uses the Mac voice. |
+| `talk.host` | none | The ssh name of the computer that runs the voice. Kage signs in with your ssh key and never asks for a password. |
+| `talk.folder` | `kage-voice` | The folder on that computer, from its home folder, that holds the `start` program. |
+| `talk.language` | this Mac's language | The language you speak and hear, such as `en_IN`. A language the voice computer does not speak, such as `hi_IN`, uses the Mac voice. |
+| `talk.model` | `sonnet` | The Claude model that talks with you. It answers without thinking first. The work itself runs on Kage's usual model. |
+| `talk.perHour` | `300` | Things you may say in an hour. |
+| `talk.keepWarm` | `10` | Minutes the voice stays ready after a talk. Then the voice computer frees its graphics memory. |
+
+The app shows all of these under **Settings > Voice**, the last ones under **More options**. The speaking speed and the sound effects are kept in the app on this Mac, not in `config.json`. An older config that still has `talk.speed` or `talk.fastModel` loads, and Kage ignores both.
 
 ## Approve pull requests as the GitHub App
 
@@ -487,7 +508,7 @@ The app needs the Check suite and Pull request review events, the same ones appr
 
 WhatsApp runs through [WAHA](https://github.com/devlikeapro/waha), an unofficial WhatsApp Web bridge linked to your own number. The bridge runs in Docker from the files in `waha/` in the Kage folder.
 
-When it is on, you type `@kage <task>` in any chat to hand Kage a task. The chat is also armed for an hour: a stand-in answers new messages there as you, until you type in the chat yourself. A guard reads every message before it leaves, and holds anything internal for you in your Slack DM.
+When it is on, you type `@kage <task>` in any chat to hand Kage a task. A tag alone answers nobody else. When your tag hands the chat over ("take care of this one"), a stand-in answers new messages there as you for an hour, and Kage tells you so in your Slack DM. It ends sooner when you type in the chat yourself, or tag Kage there and say stop. A guard reads every message before it leaves, and holds anything internal for you in your Slack DM.
 
 A group chat is never armed. Your tag in a group still hands Kage the task, but no stand-in answers the group as you. In a group, anyone could steer a stand-in that writes as you, and only the guard model would stand between their words and a message sent from your number.
 
@@ -534,7 +555,7 @@ To keep your own compose file instead, skip these steps and make it match Kage's
 
 ### When the bridge stops
 
-If the bridge stops or the phone unlinks, Kage hears no `@kage` tag from WhatsApp. `kage doctor` then prints a FAIL line with the fix, such as `docker start kage-waha` or `waha/qr.sh`. The hub checks the bridge every `connectors.whatsapp.checkMinutes` (5 by default). It DMs you once when the bridge goes down, and once more when it is back. A session seen STARTING once is not down, because every container restart passes through it. It is down if it is still STARTING on the next check. If Slack refuses the DM, the hub sends it again on the next check. A `docker stop` keeps the container down until you start it again.
+If the bridge stops or the phone unlinks, Kage hears no `@kage` tag from WhatsApp. `kage doctor` then prints a FAIL line with the fix, such as `docker start kage-waha` or `waha/qr.sh`. The hub checks the bridge every `connectors.whatsapp.checkMinutes` (5 by default). It DMs you once when the bridge goes down, and once more when it is back. A session seen STARTING once is not down, because every container restart passes through it. It is down if it is still STARTING on the next check. If Slack refuses the DM, the hub sends it again on the next check. A `docker stop` keeps the container down until you start it again. The same check reads for [tags the webhook missed](concepts/whatsapp.md).
 
 ## SMS
 

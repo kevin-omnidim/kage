@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createVerify, generateKeyPairSync } from 'node:crypto'
-import { appInstallations, appJwt, installationCall } from '../github-app.ts'
+import { appDeliveries, appInstallations, appJwt, failureTeller, GithubRefused, installationCall } from '../github-app.ts'
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
 const part = (jwt: string, i: number) => JSON.parse(Buffer.from(jwt.split('.')[i]!, 'base64url').toString())
@@ -55,4 +55,60 @@ test('an installation call signs in with an installation token, reuses it until 
   await call('GET', '/repos/acme/app/pulls/7')
   assert.equal(asked.at(-1)!.auth, 'Bearer t4')
   await assert.rejects(call('GET', '/missing'), /404 to GET \/missing/)
+})
+
+test('a GitHub that never answers fails the call instead of holding up every event behind it', async t => {
+  const limits: number[] = []
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    limits.push(ms)
+    const stop = new AbortController()
+    setTimeout(() => stop.abort(new Error('no answer in time')), 5)
+    return stop.signal
+  })
+  const silent = ((_: string, init?: RequestInit) => new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason)))) as typeof fetch
+  const tokenOnly = ((url: string, init?: RequestInit) => url.endsWith('/access_tokens')
+    ? Promise.resolve(Response.json({ token: 't', expires_at: '2099-01-01T00:00:00Z' })) : silent(url, init)) as typeof fetch
+  const app = { id: 1, key: privateKey }
+  const calls = {
+    installations: () => appInstallations(app, silent),
+    deliveries: () => appDeliveries(app, silent).since(0),
+    payload: () => appDeliveries(app, silent).payload('1'),
+    token: () => installationCall(app, silent)(41)('GET', '/x'),
+    call: () => installationCall(app, tokenOnly)(41)('GET', '/x'),
+    write: () => installationCall(app, tokenOnly)(41)('PUT', '/x'),
+  }
+  const waited = new Promise<string>(r => setTimeout(() => r('still waiting'), 200))
+  for (const [name, call] of Object.entries(calls)) assert.equal(await Promise.race([call().then(() => 'answered', e => (e as Error).message), waited]), 'no answer in time', name)
+  assert.ok(limits.at(-1)! > limits.at(-3)!, 'a write that GitHub may already have made gets longer than a read')
+  assert.ok(limits.every(ms => ms <= 60_000))
+})
+
+test('a repo GitHub will not open is told once a day with what to fix, and any other failure every time', () => {
+  const told: string[] = []
+  let now = 0
+  const tell = failureTeller(t => told.push(t), () => now)
+  const refused = (repo: string, what: string) => new GithubRefused(403, `GitHub answered 403 to GET /repos/${repo}/${what}`)
+  tell(refused('acme/app', 'commits/1')); tell(refused('acme/app', 'rules/branches/main')); tell(refused('acme/web', 'commits/2'))
+  assert.equal(told.length, 2)
+  assert.match(told[0]!, /GitHub refused Kage on acme\/app/)
+  tell(new Error('fetch failed')); tell(new Error('fetch failed'))
+  assert.equal(told.length, 4)
+  tell(new GithubRefused(500, 'GitHub answered 500 to GET /repos/acme/app/x')); tell(new GithubRefused(403, 'GitHub answered 403 to GET /repos/acme/new/x', true))
+  assert.equal(told.length, 6)
+  assert.match(told[5]!, /A GitHub event failed/)
+  now = 25 * 3_600_000
+  tell(refused('acme/app', 'commits/3'))
+  assert.equal(told.length, 7)
+})
+
+test('a 403 that is a rate limit is told apart from missing access', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const limitedBy = async (answer: () => Response) => {
+    const call = installationCall({ id: 1, key: privateKey.export({ type: 'pkcs1', format: 'pem' }).toString() }, (async (url: string) => String(url).includes('access_tokens') ? Response.json({ token: 't', expires_at: '2099-01-01T00:00:00Z' }) : answer()) as typeof fetch)
+    return call(7)('GET', '/repos/acme/app/commits/1').then(() => undefined, (e: GithubRefused) => e.limited)
+  }
+  assert.equal(await limitedBy(() => new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } })), true)
+  assert.equal(await limitedBy(() => new Response('{}', { status: 403, headers: { 'retry-after': '60' } })), true)
+  assert.equal(await limitedBy(() => new Response('{"message":"You have exceeded a secondary rate limit"}', { status: 403 })), true)
+  assert.equal(await limitedBy(() => new Response('{"message":"Resource not accessible by integration"}', { status: 403, headers: { 'x-ratelimit-remaining': '4990' } })), false)
 })

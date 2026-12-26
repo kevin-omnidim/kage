@@ -1,10 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { capRows, chatKeyOf, jobName, MAIN_ROW, matchRows, nextWait, readSidebar, rowId, sidebarSections, waitingSidebar, waitsOf, type SideRow, type Sidebar } from '../sidebar.ts'
+import { MAIN_CHAT } from '../../../src/core/app-contract.ts'
+import { capRows, cardQuestion, chatKeyOf, jobName, MAIN_ROW, matchRows, nextWait, readSidebar, rowId, sidebarSections, waitingSidebar, waitsOf, type SideRow, type Sidebar } from '../sidebar.ts'
+import { reopenFields } from '../handled.ts'
 
 const NOW = new Date(2026, 10, 29, 15, 0).getTime()
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
-const empty: Sidebar = { pinned: MAIN_ROW, needs: [], chats: [], known: [], jobs: [], kagelets: [], connectors: [], archived: [] }
+const empty: Sidebar = { pinned: MAIN_ROW, needs: [], handled: [], chats: [], known: [], jobs: [], kagelets: [], connectors: [], archived: [] }
 
 test('chats group as Today, This week and Older, newest first, each titled by its topic with its place under it', () => {
   const rows = [
@@ -172,7 +174,7 @@ test('a job and a kagelet keep the details the panel shows, read at the boundary
     { name: 'seo', key: 'C2:2.2#side-kagelet-seo', state: 'runs', cron: '0 9 * * *', tools: ['WebSearch'], lastRun: NOW - HOUR, next: NOW + HOUR, costToday: 0.5, avg7: 0.25, result: { at: NOW, summary: 'ranked 3rd', needs: 'approve the post?' }, why: 'track ranking', model: 'haiku', link: 'https://x.slack.com/archives/C2/p2' },
   ] }, NOW)
   assert.deepEqual(s.jobs[0]!.info, { kind: 'job', id: 'j1', place: '#ops', when: 'hourly, next 13:00', next: Date.parse('2026-11-29T13:00:00.000Z'), model: 'sonnet', blocked: ['db_write'], prompt: 'Builds watch', paused: false })
-  assert.deepEqual(s.kagelets[0]!.info, { kind: 'kagelet', name: 'seo', state: 'runs', cron: '0 9 * * *', tools: ['WebSearch'], lastRun: NOW - HOUR, next: NOW + HOUR, costToday: 0.5, avg7: 0.25, summary: 'ranked 3rd', needs: 'approve the post?', why: 'track ranking', model: 'haiku' })
+  assert.deepEqual(s.kagelets[0]!.info, { kind: 'kagelet', name: 'seo', state: 'runs', cron: '0 9 * * *', tools: ['WebSearch'], lastRun: NOW - HOUR, next: NOW + HOUR, costToday: 0.5, avg7: 0.25, summary: 'ranked 3rd', needs: 'approve the post?', why: 'track ranking', model: 'haiku', reported: NOW })
 })
 
 test('a row opens the first of its chats Kage has saved, and an ask posted in another channel finds its chat by the same Slack message', () => {
@@ -374,4 +376,104 @@ test('a blocked check shows why it failed and clears after a clean jobs snapshot
   assert.equal(blocked.jobs[0]?.mark, 'failed')
   assert.match(blocked.jobs[0]?.sub ?? '', /Probe stopped/)
   assert.equal(readSidebar(blocked, { type: 'jobs', jobs: [job], kagelets: [] }, NOW).jobs[0]?.mark, 'sched')
+})
+
+test('recent threads mix accounts by activity, keep working chats first and separate automations', async () => {
+  const { recentThreads } = await import('../threads.ts')
+  const thread = (key: string, at: number) => ({ key, at, title: key, kind: 'chat' as const, meta: '', mark: 'idle' as const })
+  const groups = [
+    { title: 'Slack', rows: [thread('old', 3), { ...thread('working', 1), mark: 'work' as const }] },
+    { title: 'Mac', rows: [thread('new', 9)] },
+    { title: 'Waiting', rows: [thread('question', 8)] },
+    { title: 'Automations', rows: [{ ...thread('job', 12), kind: 'job' as const }] },
+  ]
+  assert.deepEqual(recentThreads(groups).map(r => r.key), ['working', 'new', 'old'])
+})
+
+test('follow-up counts running automations once and selects the earliest scheduled job or Kagelet', async () => {
+  const { activeThreads, followUp } = await import('../threads.ts')
+  const jobs = [
+    { id: 'daily', next: new Date(NOW + HOUR).toISOString() },
+    { id: 'busy', running: true, next: new Date(NOW + MIN).toISOString() },
+    { id: 'broken', issue: { message: 'Check setup' } },
+  ]
+  const kagelets = [
+    { name: 'paused', state: 'paused', next: NOW + MIN },
+    { name: 'past', state: 'runs', next: NOW - MIN },
+    { name: 'watch', state: 'runs', next: NOW + 2 * MIN },
+  ]
+  const side = waitingSidebar(readSidebar(empty, { type: 'jobs', jobs, kagelets }, NOW), [])
+  assert.deepEqual(activeThreads(side).map(r => r.key), ['busy'])
+  const panel = followUp(side, [], NOW)
+  assert.equal(panel.upcoming?.key, 'watch')
+  assert.equal(followUp(side, [], NOW + 3 * MIN).upcoming?.key, 'daily')
+  assert.deepEqual(panel.attention.map(r => r.key), ['broken'])
+  assert.deepEqual(panel.working.map(r => r.key), ['busy'])
+})
+
+const loaded = (rows: unknown[]) => readSidebar(empty, { type: 'threads', rows }, NOW)
+const thread = (more: Record<string, unknown>) => ({ key: 'C1:1.1', place: '#support', connector: 'slack', state: 'quiet', lastSeen: NOW, ...more })
+
+test('a chat row shows emoji in its title, place and preview, and search still finds it', () => {
+  const side = loaded([thread({ topic: ':beetle: *Bug from s', preview: ':tada: *Fixed* snake_case_name' })])
+  const row = side.chats[0]!.rows[0]!
+  assert.deepEqual([row.title, row.sub, row.preview, row.typed], ['🪲 Bug from s', '#support', '🎉 Fixed snake_case_name', undefined])
+  assert.deepEqual(matchRows(side, 'bug').map(r => r.title), ['🪲 Bug from s'])
+  const archived = loaded([thread({ topic: ':beetle: *Bug from s', archived: NOW })]).archived[0]!
+  assert.equal(archived.title, '🪲 Bug from s')
+})
+
+test('a title the owner typed keeps its marks, shows emoji and keeps what they typed for renaming', () => {
+  const row = loaded([thread({ title: ':rocket: *launch* plan' })]).chats[0]!.rows[0]!
+  assert.deepEqual([row.title, row.typed], ['🚀 *launch* plan', ':rocket: *launch* plan'])
+  const kept = loaded([thread({ archived: NOW, title: ':rocket: go' })]).archived[0]!
+  assert.deepEqual([kept.title, kept.typed], ['🚀 go', ':rocket: go'])
+})
+
+test('a place that only repeats the title stays hidden when both carry Slack marks', () => {
+  const row = loaded([thread({ connector: 'mac', key: 'mac:a', place: ':bug: fix the *dialer…', topic: ':bug: fix the *dialer today' })]).chats[0]!.rows[0]!
+  assert.deepEqual([row.title, row.sub], ['🐛 fix the dialer today', 'Mac'])
+})
+
+test('a question shows emoji, and its identity and the answer sent back keep the words the hub wrote', () => {
+  const what = ':beetle: *Bug*: ship it?', when = new Date(NOW).toISOString()
+  const side = readSidebar(empty, { type: 'waiting', rows: [{ thread: 'C1:1.1', what, when, draft: ':wave: hi', options: [':rocket: Ship', 'Hold'] }] }, NOW)
+  const need = side.needs[0]!
+  assert.deepEqual([need.title, need.what, need.draft, need.options], ['🪲 Bug: ship it?', what, '👋 hi', ['🚀 Ship', 'Hold']])
+  assert.equal(rowId(need), `needs:C1:1.1:${what}`)
+  assert.equal(waitsOf(side, side.needs, [])[0]!.id, `q:C1:1.1:${NOW}:${what}`)
+})
+
+test('automations are named without marks, and a shortcode colon does not end the name', () => {
+  assert.equal(jobName(':beetle: watch the *error* log. Then post'), '🪲 watch the error log')
+  const side = readSidebar(empty, { type: 'jobs', jobs: [{ id: 'j1', prompt: ':mag: check `a:b` :fire:', place: '#ops', when: 'daily' }], kagelets: [{ name: 'digest', state: 'runs', why: ':bulb: asked', result: { summary: ':white_check_mark: done', needs: ':key: a key' } }] }, NOW)
+  const job = side.jobs[0]!, kagelet = side.kagelets[0]!
+  assert.equal(job.title, '🔍 check a:b 🔥')
+  assert.equal(jobName(':our-logo: watch the log'), ':our-logo: watch the log')
+  assert.equal(job.info?.kind === 'job' && job.info.prompt, '🔍 check `a:b` 🔥')
+  assert.deepEqual(kagelet.info?.kind === 'kagelet' && [kagelet.info.summary, kagelet.info.needs, kagelet.info.why], ['✅ done', '🔑 a key', '💡 asked'])
+})
+
+test('a card title shows emoji, and a command stays exactly as it will run', () => {
+  assert.equal(cardQuestion({ tool: 'Bash', title: ':rocket: Deploy the site', preview: 'make deploy' }), '🚀 Deploy the site')
+  assert.equal(cardQuestion({ tool: 'Bash', title: 'echo :bug:', preview: 'echo :bug:\necho done' }), 'echo :bug:')
+})
+
+test('the main chat preview shows emoji and no marks', () => {
+  assert.equal(loaded([thread({ key: MAIN_CHAT, preview: ':tada: *done*' })]).pinned.preview, '🎉 done')
+})
+
+test('questions handled somewhere else come with what they were, why, and what taking them back needs', () => {
+  const handled = [
+    { thread: 'C0TEST1:1.1', when: '2026-12-09T08:00:00.000Z', what: 'Merge the *fix*?', place: '#ops', why: 'You replied in the thread', sure: false, handledAt: new Date(NOW - 2 * HOUR).toISOString() },
+    { thread: 'mac:m1', when: '2026-12-09T07:00:00.000Z', what: 'Ship it?', why: 'The pull request was merged', sure: true, handledAt: new Date(NOW - 3 * HOUR).toISOString() },
+    { thread: 'C0TEST1:3.3', what: 'no time' },
+  ]
+  const after = readSidebar(empty, { type: 'waiting', rows: [], handled }, NOW)
+  assert.deepEqual(after.handled.map(h => [h.title, h.why, h.place]), [
+    ['Merge the fix?', 'You replied in the thread, so this is probably handled', '#ops'],
+    ['Ship it?', 'The pull request was merged', undefined],
+  ])
+  assert.deepEqual(reopenFields(after.handled[0]!), { thread: 'C0TEST1:1.1', when: '2026-12-09T08:00:00.000Z', what: 'Merge the *fix*?', action: 'reopen' })
+  assert.deepEqual(readSidebar(empty, { type: 'waiting', rows: [] }, NOW).handled, [], 'a hub from before this build sends none')
 })

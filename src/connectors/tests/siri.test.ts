@@ -149,3 +149,37 @@ describe('the answer read from the transcript', () => {
     assert.deepEqual(turnReplies(`${file}.gone`), [])
   })
 })
+
+describe('with no Slack, Siri never says Slack', () => {
+  const said = async (replies: { text: string; asksOwner?: string }[] | undefined, asking: boolean, off: boolean) => {
+    const s = connectSiri({ siri: { token: TOKEN, port: 0 }, waitMs: 60, start: async () => 'mac:one', asking: () => asking, off: () => off })!
+    open.push(s)
+    const port = await s.listening
+    const answer = fetch(`http://127.0.0.1:${port}/ask`, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'do it' }) })
+    if (replies) { await tick(); s.ended('mac:one', () => replies) }
+    return ((await (await answer).json()) as { say: string }).say
+  }
+  const cases = [[[], false], [[{ text: 'long. '.repeat(200) }], false], [[{ text: 'x', asksOwner: 'Which one?' }], false], [undefined, true], [undefined, false]] as const
+  test('every spoken line names the Kage app, and with Slack the words stay', async () => {
+    for (const [replies, asking] of cases) {
+      const off = await said(replies && [...replies], asking, true), on = await said(replies && [...replies], asking, false)
+      assert.match(off, /Kage app/)
+      assert.doesNotMatch(off, /Slack/)
+      assert.match(on, /Slack/)
+      assert.doesNotMatch(on, /Kage app/)
+    }
+  })
+})
+
+test('a turn cut by the usage limit or an error is never called done', async () => {
+  for (const [over, state, say] of [[{ limited: true, failed: false }, 'working', /usage limit.*Slack/], [{ limited: false, failed: true }, 'failed', /did not finish.*Slack/]] as const) {
+    const s = await setup({ waitMs: 2000 })
+    const pending = s.ask({ text: 'send the report' })
+    while (!s.started.length) await tick()
+    await tick()
+    s.s.ended('D1:1', () => [], over)
+    const { json } = await pending
+    assert.equal(json?.state, state)
+    assert.match(json!.say, say)
+  }
+})

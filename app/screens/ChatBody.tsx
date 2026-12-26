@@ -1,41 +1,45 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Attachments, Bubble, Markdown, StepLine, ThreadBefore } from '../design/Chat.tsx';
-import { Skeleton } from '../design/Feedback.tsx';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Icon } from '../design/Icon.tsx';
+import { useName } from '../design/named.ts';
+import { Attachments, Bubble, Markdown, ThreadBefore } from '../design/Chat.tsx';
+import { StepsLine } from '../design/Steps.tsx';
+import { KageTurn, TurnSkeleton } from '../design/Thread.tsx';
 import { Button } from '../design/Button.tsx';
-import { Glyph } from '../design/Glyph.tsx';
-import { GlyphTile } from '../design/Avatar.tsx';
-import { Message } from '../design/Message.tsx';
-import { AnsweredAsk } from '../design/AskCard.tsx';
-import { FullWait } from './QuestionCard.tsx';
-import { rowTile, waitTile } from './rowTile.tsx';
-import type { AppCard, SavedFile, ThreadLine } from '../../src/core/app-contract.ts';
-import { act, dayDividers, thinking, type ChatItem } from '../hub-client/chat.ts';
-import { attachment, fileViews } from './fileViews.tsx';
-import { ageLabel, nextWait, rowId, seenMark, waitRow, waitsOf, type SideRow, type Sidebar, type Wait } from '../hub-client/sidebar.ts';
+import { askerName } from '../hub-client/details.ts';
+import type { SavedFile, ThreadLine } from '../../src/core/app-contract.ts';
+import { dayDividers, thinking, type ChatItem } from '../hub-client/chat.ts';
+import { heardIn, repliedSince, sayAgain } from '../hub-client/announce.ts';
+import { firstUnseen } from '../hub-client/unseen.ts';
+import { attachment, fileViews, type FactsOf } from './fileViews.tsx';
+import { seenMark, type SideRow } from '../hub-client/sidebar.ts';
 import type { ChatState } from './useChatLog.ts';
 import { useWorkOpen } from './useWorkOpen.ts';
+import type { Mark } from './useJump.ts';
+import { stepRows } from './step-rows.ts';
 import { writePref } from '../host/prefs.ts';
 import styles from './App.module.css';
+import { clip, emojify } from '../text/emoji.ts';
+import { APP_GONE, HUB_DOWN, SIGNED_OUT } from '../hub-client/words.ts';
+import { startAgain } from '../design/still-press.ts';
 
 export const PROBLEMS: Record<NonNullable<ChatState['problem']>['kind'], string> = {
-  'signed-out': 'The app is signed out. Run kage app in your terminal to sign in again.',
-  'hub-down': 'Kage is not running on this Mac. Your chats are saved. Start it with kage start.',
-  closed: 'The app stopped. Run kage app in your terminal to open it again.',
+  'signed-out': SIGNED_OUT,
+  'hub-down': HUB_DOWN,
+  closed: APP_GONE,
   failed: 'Could not load this chat. Try again in a moment.',
 };
 
 const LONG = 600;
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-function Asked({ text, who, files = [], before = [] }: { text: string; who?: string; files?: readonly SavedFile[]; before?: readonly ThreadLine[] }) {
+function Asked({ text, who, files = [], before = [], names, factsOf, shown }: { shown?: boolean; text: string; who?: string | undefined; files?: readonly SavedFile[]; before?: readonly ThreadLine[]; names: Names; factsOf: FactsOf }) {
   const [all, setAll] = useState(false);
-  const long = text.length > LONG && !all;
+  const long = text.length > LONG && !all && !shown;
   return (
     <div className={styles.folded}>
-      <ThreadBefore lines={before} />
+      <ThreadBefore lines={before.map(line => ({ ...line, who: askerName(line.who, names) ?? '' }))} />
       {who && <span className={styles.who}>{who}</span>}
-      {text && <Bubble>{long ? `${text.slice(0, LONG).trimEnd()}…` : text}</Bubble>}
+      {text && <Bubble>{long ? `${clip(text, LONG).trimEnd()}…` : text}</Bubble>}
       {long && <Button tone="quiet" size="small" onClick={() => setAll(true)}>Show the full message</Button>}
-      {files.length > 0 && fileViews(files.map(attachment))}
+      {files.length > 0 && fileViews(files.map(f => attachment(f, factsOf)))}
     </div>
   );
 }
@@ -45,7 +49,7 @@ function Wake({ text }: { text: string }) {
   if (text.trim() === first.trim()) return <p className={styles.wake}>{first}</p>;
   return (
     <details className={styles.wake}>
-      <summary><Glyph name="next" /><span>{first}</span></summary>
+      <summary><Icon name="next" size={12} /><span>{first}</span></summary>
       <p>{text.slice(first.length).trim()}</p>
     </details>
   );
@@ -56,56 +60,40 @@ type Names = (id: string) => string | undefined;
 function Summary({ text, names }: { text: string; names: Names }) {
   return (
     <details className={styles.wake}>
-      <summary><Glyph name="next" /><span>Kage's summary</span></summary>
+      <summary><Icon name="next" size={12} /><span>{`${useName()}'s summary`}</span></summary>
       <div className={`${styles.note} ${styles.summaryBody}`}><Markdown text={text} names={names} /></div>
     </details>
   );
 }
 
-type Burst = { head: boolean; tight: boolean; time?: string };
-
-function Item({ item, open, showSteps = false, runLabel, runKind, onOpen, names, burst, onContinue }: { item: ChatItem; open: boolean; showSteps?: boolean; runLabel?: string; runKind?: 'job' | 'kagelet'; onOpen: (key: string) => void; names: Names; burst?: Burst; onContinue?: (detail: string) => void }) {
+function Item({ item, open, runLabel, onOpen, names, onContinue, factsOf, shown }: { shown?: boolean; item: ChatItem; open: boolean; runLabel?: string | undefined; onOpen: (key: string) => void; names: Names; onContinue?: ((detail: string) => void) | undefined; factsOf: FactsOf }) {
   switch (item.kind) {
-    case 'asked': return <Asked text={item.text} who={item.who} files={item.files} before={item.before} />;
-    case 'sent': return <>{fileViews([attachment(item)], 'start')}</>;
+    case 'asked': return <Asked text={item.text} who={askerName(item.who, names)} files={item.files} before={item.before} names={names} factsOf={factsOf} shown={shown ?? false} />;
+    case 'sent': return <>{fileViews([attachment(item, factsOf)], 'start')}</>;
     case 'wake': return <Wake text={item.text} />;
     case 'summary': return <Summary text={item.text} names={names} />;
     case 'note':
-    case 'reply': return <Message time={burst?.time} head={burst?.head ?? true} tight={burst?.tight ?? false}><Markdown text={item.text} names={names} /></Message>;
+    case 'reply': return <KageTurn><Markdown text={item.text} names={names} /></KageTurn>;
     case 'work': {
       const detail = item.state === 'failed' ? item.steps.find(s => s.result?.failed)?.result?.text?.split('\n')[0]?.trim() : undefined;
       const shots = item.steps.flatMap(s => s.result?.shots ?? []);
       const outcome = item.state === 'live' ? 'running' : item.state;
       return (
-        <div>
-          {runLabel
-            ? <button type="button" className={styles.runRow} aria-expanded={open} onClick={() => onOpen(item.key)}>
-                <GlyphTile name={runKind === 'kagelet' ? 'siri' : 'sched'} size={26} />
-                <span className={styles.runText}><b>{runLabel}</b> · {outcome}</span>
-                {item.took && <span className={styles.took}>{item.took}</span>}
-                <span className={styles.runChev} data-open={open || undefined} aria-hidden="true"><Glyph name="next" /></span>
-              </button>
-            : <StepLine state={item.state} text={item.summary} took={item.took} lines={item.steps.map(s => s.title || s.tool)} open={open} onOpen={() => onOpen(item.key)} />}
-          {(showSteps || runLabel) && open && item.state !== 'live' && (
-            <div className={styles.stepRows}>
-              {item.steps.slice(-6).map(s => (
-                <div key={s.id} className={styles.stepRow}>
-                  <span title={s.title || s.tool}>{s.title || s.tool}</span>
-                  {s.result?.text && <code className={s.result.failed ? styles.stepFailed : undefined} title={s.result.text.split('\n')[0]}>{s.result.text.split('\n')[0]}</code>}
-                </div>
-              ))}
-            </div>
-          )}
-          {open && shots.length > 0 && <Attachments files={shots.map(ref => ({ name: ref.split('/').at(-1)!, picture: `/api/file?ref=${encodeURIComponent(ref)}` }))} side="start" />}
-          {detail && <p className={styles.failedNote}>{detail}</p>}
-          {item.state === 'failed' && onContinue && <Button tone="quiet" size="small" onClick={() => onContinue(detail ?? '')}>Continue from here</Button>}
+        <div className={styles.work}>
+          <StepsLine summary={runLabel ? `${runLabel}, ${outcome}` : item.summary} took={item.took} state={item.state} steps={stepRows(item.steps, true).rows} open={open && item.state !== 'live'} onToggle={() => onOpen(item.key)} />
+          {open && shots.length > 0 && <Attachments files={shots.map(ref => attachment({ name: ref.split('/').at(-1)!, ref }, factsOf)).filter(f => !('markdown' in f))} side="start" />}
+          {detail && !open && <p className={styles.failedNote}>{detail}</p>}
+          {item.state === 'failed' && onContinue && <Button tone="outline" size="sm" onClick={() => onContinue(detail ?? '')}>Continue from here</Button>}
         </div>
       );
     }
   }
 }
 
-const spoken = (i: ChatItem) => i.kind === 'reply' || i.kind === 'note';
+function toEnd(end: Element | null, behavior: ScrollBehavior = 'auto') {
+  startAgain();
+  end?.scrollIntoView({ block: 'end', behavior });
+}
 
 function useStickToEnd(count: number, sent: object | undefined) {
   const end = useRef<HTMLDivElement>(null);
@@ -114,6 +102,7 @@ function useStickToEnd(count: number, sent: object | undefined) {
   useEffect(() => {
     const el = end.current;
     if (!el) return;
+    if (el.closest('[data-scroller]')?.hasAttribute('data-kept')) atEnd.current = false;
     const watch = new IntersectionObserver(([seen]) => {
       atEnd.current = seen?.isIntersecting ?? true;
       setAway(!atEnd.current);
@@ -122,15 +111,15 @@ function useStickToEnd(count: number, sent: object | undefined) {
     return () => watch.disconnect();
   }, []);
   useEffect(() => {
-    if (atEnd.current) end.current?.scrollIntoView({ block: 'end' });
+    if (atEnd.current) toEnd(end.current);
   }, [count]);
   useLayoutEffect(() => {
-    if (sent) end.current?.scrollIntoView({ block: 'end' });
+    if (sent) toEnd(end.current);
   }, [sent]);
   useEffect(() => {
     const root = end.current?.closest('[data-scroller]');
     if (!root || typeof ResizeObserver === 'undefined') return;
-    const follow = () => { if (atEnd.current) end.current?.scrollIntoView({ block: 'end' }); };
+    const follow = () => { if (atEnd.current) toEnd(end.current); };
     const observer = new ResizeObserver(follow);
     observer.observe(root);
     if (root.firstElementChild) observer.observe(root.firstElementChild);
@@ -138,11 +127,28 @@ function useStickToEnd(count: number, sent: object | undefined) {
   }, []);
   const jump = useCallback(() => {
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    end.current?.scrollIntoView({ block: 'end', behavior: still ? 'auto' : 'smooth' });
+    toEnd(end.current, still ? 'auto' : 'smooth');
   }, []);
   return { end, away, jump, atEnd };
 }
 
+
+function useShowMark(mark: Mark | undefined, atEnd: RefObject<boolean>) {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!mark) return;
+    atEnd.current = false;
+    const frame = requestAnimationFrame(() => {
+      const box = el.current, root = box?.closest('[data-scroller]');
+      if (!box || !root) return;
+      startAgain();
+      box.scrollIntoView({ block: box.offsetHeight > root.clientHeight / 2 ? 'start' : 'center' });
+      box.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [mark]);
+  return el;
+}
 
 function useEarlierOnScroll(state: ChatState & { earlier: () => void }) {
   const top = useRef<HTMLDivElement>(null);
@@ -155,7 +161,7 @@ function useEarlierOnScroll(state: ChatState & { earlier: () => void }) {
   }, [earlier]);
   useLayoutEffect(() => {
     const box = top.current?.closest('[data-scroller]');
-    if (box && fromBottom.current !== undefined) box.scrollTop = box.scrollHeight - fromBottom.current;
+    if (box && fromBottom.current !== undefined) { startAgain(); box.scrollTop = box.scrollHeight - fromBottom.current; }
     fromBottom.current = undefined;
   }, [from]);
   useEffect(() => { if (!state.loadingEarlier) fromBottom.current = undefined; }, [state.loadingEarlier]);
@@ -169,23 +175,25 @@ function useEarlierOnScroll(state: ChatState & { earlier: () => void }) {
   return { top, load };
 }
 
-type BodyProps = { state: ChatState & { earlier: () => void }; items: ChatItem[]; working: boolean; pending?: { text: string; held?: true }; open?: string; onOpen: (key: string) => void; onContinue?: (detail: string) => void; before?: ReactNode; after: ReactNode[]; names: Names; quiet?: string; waiting?: number; seenAt?: number; seenKey?: string; seenFloor?: number; runLabel?: string; runKind?: 'job' | 'kagelet' };
+type BodyProps = { state: ChatState & { earlier: () => void }; items: ChatItem[]; working: boolean; pending?: { text: string; held?: true; sending?: true } | undefined; queued?: readonly { text: string }[]; who?: string; open?: string | undefined; onOpen: (key: string | undefined) => void; onContinue?: (detail: string) => void; before?: ReactNode; after: ReactNode[]; names: Names; quiet?: ReactNode; waiting?: number; seenAt?: number; seenKey?: string; seenFloor?: number; runLabel?: string | undefined; mark?: Mark | undefined };
 
-export function Body({ state, items, working, pending, open, onOpen, onContinue, before, after, names, quiet, waiting = 0, seenAt = 0, seenKey, seenFloor = 0, runLabel, runKind }: BodyProps) {
-  const busy = Boolean(state.log) && thinking(items, working, pending && { held: pending.held === true });
-  const { end, away, jump, atEnd } = useStickToEnd(items.length + (pending ? 1 : 0) + after.length + (busy ? 1 : 0), pending);
+export function Body({ state, items, working, pending, queued = [], open, onOpen, onContinue, before, after, names, quiet, waiting = 0, seenAt = 0, seenKey, seenFloor = 0, runLabel, who = 'Kage', mark }: BodyProps) {
+  const busy = Boolean(state.log) && thinking(items, working, pending && !pending.sending ? { held: pending.held === true } : undefined);
+  const { end, away, jump, atEnd } = useStickToEnd(items.length + (pending ? 1 : 0) + queued.length + after.length + (busy ? 1 : 0), pending);
   const earlier = useEarlierOnScroll(state);
+  const marked = useShowMark(mark, atEnd);
   const days = dayDividers(items);
-  const newKey = seenAt ? items.find((item, i) => i > 0 && 'at' in item && item.at > seenAt)?.key : undefined;
+  const factsOf: FactsOf = ref => state.log?.files?.[ref];
+  const newKey = firstUnseen(items, seenAt);
   const [liveMsg, setLiveMsg] = useState('');
-  const { lastWorkKey, workOpen, onWork } = useWorkOpen(items, open, onOpen);
-  const prevLive = useRef({ n: items.length, waiting });
+  const { view, onWork } = useWorkOpen(items, open, onOpen);
+  const prevLive = useRef({ ...heardIn(seenKey, items, Boolean(state.log)), waiting });
   useEffect(() => {
     const prev = prevLive.current;
-    if (items.length > prev.n && items.at(-1) && spoken(items.at(-1)!)) setLiveMsg('Kage replied');
-    if (waiting > prev.waiting) setLiveMsg(`Kage needs you. ${waiting} waiting.`);
-    prevLive.current = { n: items.length, waiting };
-  }, [items.length, waiting]);
+    if (repliedSince(prev, seenKey, items)) setLiveMsg(was => sayAgain(was, `${who} replied`));
+    if (waiting > prev.waiting) setLiveMsg(was => sayAgain(was, `${who} needs you. ${waiting} waiting.`));
+    prevLive.current = { ...heardIn(seenKey, items, Boolean(state.log)), waiting };
+  }, [items, seenKey, waiting]);
   const markedFor = useRef('');
   useEffect(() => {
     if (!seenKey || !items.length) return;
@@ -198,113 +206,39 @@ export function Body({ state, items, working, pending, open, onOpen, onContinue,
       <div aria-live="polite" className={styles.srOnly}>{liveMsg}</div>
       {before}
       {state.log && (state.log.from > 0 || state.log.prev) && <div ref={earlier.top} className={styles.earlier}><Button tone="quiet" size="small" busy={state.loadingEarlier} onClick={earlier.load}>Show earlier messages</Button></div>}
-      {!state.log && !state.problem ? <Skeleton lines={[55, 0, 95, 88, 92, 60]} /> : items.map((item, i) => {
+      {!state.log && !state.problem ? <TurnSkeleton /> : items.map(item => {
         const day = days.get(item.key);
-        const nextItem = items[i + 1];
-        const burst: Burst | undefined = spoken(item) ? {
-          head: !(i > 0 && spoken(items[i - 1]!)),
-          tight: nextItem !== undefined && spoken(nextItem),
-          ...((!nextItem || !spoken(nextItem)) && 'at' in item && { time: clock(item.at) }),
-        } : undefined;
         return (
           <Fragment key={item.key}>
             {day && <div className={styles.day}>{day}</div>}
             {newKey === item.key && <div className={styles.day}>New since you left</div>}
-            <Item item={item} open={workOpen(item)} showSteps={open === undefined && item.key === lastWorkKey} runLabel={runLabel} runKind={runKind} onOpen={onWork} names={names} burst={burst} onContinue={onContinue} />
+            <div ref={mark?.item === item.key ? marked : undefined} className={mark?.item === item.key ? styles.found : styles.turn} tabIndex={mark?.item === item.key ? -1 : undefined}>
+              <Item item={item} open={view(item).open} runLabel={runLabel} onOpen={onWork} names={names} onContinue={onContinue} factsOf={factsOf} shown={mark?.item === item.key} />
+            </div>
           </Fragment>
         );
       })}
-      {state.log && !items.length && !after.length && quiet && <p className={styles.quiet}>{quiet}</p>}
+      {quiet}
       {after}
-      {pending && <div className={styles.pending}><Bubble>{pending.text}{working && <span className={styles.pendingTag}> · waiting to send</span>}</Bubble></div>}
-      {busy && <StepLine state="live" text="Thinking" />}
+      {queued.map((sent, i) => <div key={`queued-${i}`} className={styles.pending}><Bubble>{emojify(sent.text)}{' '}<span className={styles.pendingTag}>waiting to send</span></Bubble></div>)}
+      {pending && <div className={styles.pending}><Bubble>{emojify(pending.text)}{' '}{(pending.sending || working || queued.length > 0) && <span className={styles.pendingTag}>{pending.sending ? 'sending' : 'waiting to send'}</span>}</Bubble></div>}
+      {busy && <KageTurn><StepsLine summary="Thinking" state="live" steps={[]} /></KageTurn>}
       {pending?.held && <p className={styles.held}>Waiting. This chat is open in your terminal, so Kage reads this when you close it there.</p>}
-      <div ref={end} className={styles.end} />
+      <div ref={end} className={styles.end} data-follows-end />
       <div className={styles.latestRail} data-shown={away || undefined} aria-hidden={!away}>
         {waiting > 0
-          ? <button type="button" className={styles.needsPill} aria-label={`Go to ${waiting} waiting`} tabIndex={away ? 0 : -1} onClick={jump}><Glyph name="needs" /><span>Needs you · {waiting} waiting</span></button>
-          : <button type="button" className={styles.latest} aria-label="Go to the latest message" title="Go to the latest message" tabIndex={away ? 0 : -1} onClick={jump}><Glyph name="latest" /></button>}
+          ? <button type="button" className={styles.needsPill} aria-label={`Go to ${waiting} waiting`} tabIndex={away ? 0 : -1} onClick={jump}><Icon name="latest" size={14} /><span>{waiting === 1 ? '1 decision' : `${waiting} decisions`}</span></button>
+          : <button type="button" className={styles.latest} aria-label="Go to the latest message" title="Go to the latest message" tabIndex={away ? 0 : -1} onClick={jump}><Icon name="latest" size={16} /></button>}
       </div>
     </>
   );
 }
 
-
-export function Waits({ full, pointers, answered, done, row, inboxState, onInbox, onOpen, onAnsweredCard, draft, onPick, chatKey }: { full: Wait[]; pointers: Wait[]; answered: boolean; done: { id: string; label: string }[]; row: SideRow; inboxState: Record<string, { busy?: 'send' | 'skip'; problem?: string }>; onInbox: (w: Wait, action: 'send' | 'skip') => void; onOpen: (row: SideRow) => void; onAnsweredCard: (id: string) => void; draft: string; onPick: (text: string) => void; chatKey: string }) {
-  if (!full.length && !pointers.length && !answered && !done.length) return null;
-  return (
-    <>
-      <div className={styles.waitsHead}>Waiting on you ({full.length + pointers.length})</div>
-      {pointers.map(w => (
-        <div key={w.id} className={styles.pointerRow}>
-          {waitTile(w, styles.bang)}
-          <div className={styles.pointerText}><b>{w.kind === 'card' ? `Permission needed: ${w.headline}` : `Kage asked: ${w.headline}`}</b><span>{w.place ?? w.row?.place ?? ''}{w.at ? ` · asked ${ageLabel(w.at, Date.now())} ago` : ''}</span></div>
-          {w.link && <a className={styles.slackLink} href={w.link} target="_blank" rel="noreferrer">Slack</a>}
-          {w.kind === 'question' && <Button tone="quiet" size="small" busy={inboxState[w.id]?.busy === 'skip'} disabled={inboxState[w.id]?.busy !== undefined} title="Mark handled outside Kage" onClick={() => onInbox(w, 'skip')}>Done</Button>}
-          <Button tone="plain" size="small" onClick={() => w.row && onOpen(w.row)}>Open thread</Button>
-        </div>
-      ))}
-      {answered && <AnsweredAsk text="Sent" />}
-      {full.map(w => <div key={w.id} className={styles.wait}><FullWait w={w} row={row} state={inboxState[w.id]} onInbox={onInbox} onAnsweredCard={onAnsweredCard} onOpen={onOpen} draft={draft} onPick={onPick} answerable={w.key === chatKey} /></div>)}
-      {done.map(d => <AnsweredAsk key={`done-${d.id}`} text={d.label} />)}
-    </>
-  );
+export function TroubleNotes({ rows, onConnectors }: { rows: SideRow[]; onConnectors?: (() => void) | undefined }) {
+  return rows.map(c => (
+    <KageTurn key={c.key}>
+      <p>{c.title} needs a look before I can use it again.</p>
+      {onConnectors && <div><Button tone="outline" size="sm" onClick={onConnectors}>Open connectors</Button></div>}
+    </KageTurn>
+  ));
 }
-
-export function useWaits(sidebar: Sidebar, asks: readonly SideRow[], cards: AppCard[], row: SideRow, key: string, pendingSent: boolean, onAdvance?: (row: SideRow) => void, onAnswered?: (id: string) => void) {
-  const [doneWaits, setDoneWaits] = useState<Record<string, { label: string; chat: string }>>({});
-  const [inboxState, setInboxState] = useState<Record<string, { busy?: 'send' | 'skip'; problem?: string }>>({});
-  useEffect(() => { setDoneWaits({}); setInboxState({}); }, [key]);
-  async function inboxAct(w: Wait, action: 'send' | 'skip') {
-    setInboxState(s => ({ ...s, [w.id]: { busy: action } }));
-    const r = await act('inbox', { thread: w.key, when: new Date(w.at).toISOString(), action });
-    if (r.ok) {
-      setDoneWaits(s => ({ ...s, [w.id]: { label: action === 'send' ? 'Draft sent' : 'Marked done', chat: key } }));
-      setInboxState(s => { const { [w.id]: _drop, ...rest } = s; return rest; });
-      const next = waitsOf(sidebar, asks, cards).find(x => x.id !== w.id && !doneWaits[x.id]);
-      const target = next?.row ?? next?.need;
-      if (target) onAdvance?.(target);
-    } else {
-      setInboxState(s => ({ ...s, [w.id]: { problem: r.why } }));
-    }
-  }
-  const allWaits = waitsOf(sidebar, asks, cards).filter(w => !doneWaits[w.id]);
-  const inChat = (w: Wait) => (w.row ? rowId(w.row) === rowId(row) || w.key === key : w.key === key);
-  const mine = row.kind === 'main' ? allWaits : allWaits.filter(inChat);
-  const pointers: Wait[] = [];
-  const questions = mine.filter(w => w.kind === 'question');
-  const full = pendingSent && questions.length ? mine.filter(w => w.kind === 'card') : mine;
-  const done = Object.entries(doneWaits).filter(([, d]) => d.chat === key).map(([id, d]) => ({ id, label: d.label }));
-  const advanceAfterCard = (id: string) => {
-    onAnswered?.(id);
-    const target = waitRow(nextWait(waitsOf(sidebar, asks, cards.filter(c => c.id !== id)).filter(w => !doneWaits[w.id])));
-    if (target) onAdvance?.(target);
-    else document.querySelector<HTMLTextAreaElement>('[data-composer]')?.focus();
-  };
-  return { mine, questions, pointers, full, done, inboxState, inboxAct, advanceAfterCard };
-}
-
-export function HomeSections({ troubleRows, workingRows, spend, onOpen, onConnectors }: { troubleRows: SideRow[]; workingRows: SideRow[]; spend?: { today: number; turns: number }; onOpen: (row: SideRow) => void; onConnectors?: () => void }) {
-  return (
-    <>
-      {troubleRows.map(c => (
-        <div key={c.key} className={styles.pointerRow}>
-          {rowTile(c)}
-          <div className={styles.pointerText}><b>{c.title} needs a look</b><span>Connector trouble</span></div>
-          {onConnectors && <Button tone="plain" size="small" onClick={onConnectors}>Fix</Button>}
-        </div>
-      ))}
-      {workingRows.length > 0 && <div className={styles.waitsHead}>Working now</div>}
-      {workingRows.map(r => (
-        <div key={rowId(r)} className={styles.pointerRow}>
-          {rowTile(r)}
-          <div className={styles.pointerText}><b>{r.title}</b><span>{r.sub ?? r.place ?? ''}</span></div>
-          <Button tone="plain" size="small" onClick={() => onOpen(r)}>Open</Button>
-        </div>
-      ))}
-      {spend && <p className={styles.quiet}>Today {usdOf(spend.today)} spent · {spend.turns} turns</p>}
-    </>
-  );
-}
-
-const usdOf = (n: number) => `$${n.toFixed(2)}`;

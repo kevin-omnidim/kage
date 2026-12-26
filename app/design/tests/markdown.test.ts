@@ -108,7 +108,8 @@ test('a Slack mention becomes a mention span and a channel ref becomes text', ()
 test("Slack's bullets, nested ones included, read as list items", () => {
   const blocks = markdownBlocks('Status:\n• Builds are up\n  ◦ Acme is back\n• Mail is fine')
   assert.deepEqual(blocks.map(b => b.kind), ['p', 'list'])
-  assert.equal(blocks[1]!.kind === 'list' && blocks[1]!.items.length, 3)
+  assert.equal(blocks[1]!.kind === 'list' && blocks[1]!.items.length, 2)
+  assert.equal(blocks[1]!.kind === 'list' && blocks[1]!.inner?.[0]?.[0]?.kind, 'list')
 })
 
 test('Slack escapes &lt; &gt; and &amp; in text and code, and the chat shows the real characters', () => {
@@ -154,4 +155,50 @@ test('a Slack link with a label shows the label, a mail link shows the address, 
   assert.deepEqual(markdownSpans('<DM with Kage|Remove pricing exp 3> (since 12-06)'), [{ kind: 'text', text: 'Remove pricing exp 3' }, { kind: 'text', text: ' (since 12-06)' }])
   assert.deepEqual(markdownSpans('mail <mailto:a@b.io|a@b.io> now'), [{ kind: 'text', text: 'mail ' }, { kind: 'text', text: 'a@b.io' }, { kind: 'text', text: ' now' }])
   assert.deepEqual(markdownSpans('<!here> ship it'), [{ kind: 'text', text: '@here' }, { kind: 'text', text: ' ship it' }])
+})
+
+test('an image from Kage\'s own files or a data URL becomes a picture, and a web image stays a link', () => {
+  assert.deepEqual(markdownSpans('![The dialer chart](/api/file?ref=shots%2Fchart.png)'), [{ kind: 'image', alt: 'The dialer chart', src: '/api/file?ref=shots%2Fchart.png' }])
+  assert.deepEqual(markdownSpans('![dot](data:image/png;base64,iVBOR)'), [{ kind: 'image', alt: 'dot', src: 'data:image/png;base64,iVBOR' }])
+  assert.deepEqual(markdownSpans('See ![a chart](https://example.org/chart.png) here'), [{ kind: 'text', text: 'See ' }, { kind: 'link', text: 'a chart', href: 'https://example.org/chart.png' }, { kind: 'text', text: ' here' }])
+  assert.deepEqual(markdownSpans('![x](javascript:alert(1))'), [{ kind: 'text', text: '![x](javascript:alert(1))' }])
+})
+
+test('message text shows emoji, and code and link addresses stay as written', () => {
+  assert.deepEqual(markdownSpans(':tada: *:bug: fixed* `:bug:` [:fire: log](https://x.dev/:bug:) https://y.dev/:bug:x'), [
+    { kind: 'text', text: '🎉 ' }, { kind: 'bold', text: '🐛 fixed' }, { kind: 'text', text: ' ' }, { kind: 'code', text: ':bug:' }, { kind: 'text', text: ' ' },
+    { kind: 'link', text: '🔥 log', href: 'https://x.dev/:bug:' }, { kind: 'text', text: ' ' }, { kind: 'link', text: 'https://y.dev/:bug:x', href: 'https://y.dev/:bug:x' },
+  ])
+  assert.deepEqual(markdownBlocks('```\n:bug:\n```'), [{ kind: 'code', text: ':bug:' }])
+})
+
+test('a bullet under a numbered step stays inside that step, and the numbers go on', () => {
+  const [list, ...rest] = markdownBlocks('1. Raise the count\n2. Add a jitter\n   - Only above 200 calls\n3. Restart')
+  assert.equal(rest.length, 0)
+  assert.ok(list?.kind === 'list')
+  assert.equal(list.items.length, 3)
+  assert.deepEqual(list.inner?.[1], [{ kind: 'list', ordered: false, start: 1, items: [[{ kind: 'text', text: 'Only above 200 calls' }]] }])
+})
+
+test('a bullet nests under the bullet above it, even when the list starts indented', () => {
+  const [list] = markdownBlocks('  - a\n- b\n  - c')
+  assert.ok(list?.kind === 'list')
+  assert.equal(list.items.length, 2)
+  assert.equal(list.inner?.[1]?.length, 1)
+})
+
+test('a link keeps the brackets that belong to it and leaves out the one around it', () => {
+  const planet = 'https://x.dev/Mercury_(planet)'
+  const hrefs = (text: string) => markdownSpans(text).flatMap(s => (s.kind === 'link' ? [s.href] : []))
+  assert.deepEqual(hrefs(`See ${planet}, then rest`), [planet])
+  assert.deepEqual(hrefs(`(see ${planet}).`), [planet])
+  assert.deepEqual(hrefs(`[doc](${planet}) and [b](https://x.dev/b)`), [planet, 'https://x.dev/b'])
+  assert.deepEqual(hrefs('(https://x.dev/a) and https://x.dev/a(b and (https://x.dev/c).'), ['https://x.dev/a', 'https://x.dev/a(b', 'https://x.dev/c'])
+  for (const whole of ['https://x.dev/d?g=(time:(from:now-15m,to:now))&a=1', 'https://x.dev/a(b(c))-d', 'https://x.dev/a)?b=1', 'https://x.dev/a)b']) assert.deepEqual(hrefs(`see ${whole}, ok`), [whole])
+  for (const mark of ['?', '!', '"', ']', '*']) assert.deepEqual(hrefs(`is it (https://x.dev/a)${mark} ok`), ['https://x.dev/a'], mark)
+  assert.deepEqual(hrefs('https://x.dev/f(a(b)) and [x](https://x.dev/f(a(b))) ok'), ['https://x.dev/f(a(b))', 'https://x.dev/f(a(b))'])
+  const from = Date.now()
+  markdownSpans(`https://x.dev/${')'.repeat(20_000)}a`), markdownSpans(`https://x.dev/${'((a)'.repeat(5000)}`)
+  markdownSpans(`https://x.dev/${'(.)'.repeat(4000)}`), markdownSpans(`[a](https://x.dev/${'(a)'.repeat(4000)}`)
+  assert.ok(Date.now() - from < 500, `${Date.now() - from} ms`)
 })

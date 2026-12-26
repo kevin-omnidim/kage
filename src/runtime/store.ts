@@ -8,7 +8,7 @@ import type { KageletMessage, MessageState } from '../core/kagelets/message.ts'
 import { ensureTrustTable, trustLinesOf } from './trust-store.ts'
 import { erasureOf } from './thread-erase.ts'
 import { openDb, readDb } from './sqlite.ts'
-import { topicStore } from './thread-list.ts'
+import { threadStore } from './thread-list.ts'
 
 const SCHEMA = `
 create table if not exists conversations (
@@ -89,6 +89,7 @@ export const pausedJobsIn = (path: string): Schedule[] => readDb(path, [], db =>
 export const schedulesIn = (path: string, key?: string): Schedule[] => readDb(path, [], db =>
   (db.prepare(`select * from schedules ${key === undefined ? '' : 'where key = ?'} order by created`).all(...(key === undefined ? [] : [threadOfJobLane(key)])) as Record<string, any>[]).map(toSchedule))
 
+export const mainChatIn = (path: string): string | undefined => readDb(path, undefined, db => (db.prepare("select chat from conversations where key = 'dm'").get() as { chat: string } | undefined)?.chat)
 export const jobStatesIn = (path: string): Map<string, JobState> => readDb(path, new Map(), db => {
   const rows = db.prepare('select id, job_state from schedules where job_state is not null').all() as { id: string; job_state: string }[]
   return new Map(rows.map(r => [r.id, JSON.parse(r.job_state) as JobState]))
@@ -99,7 +100,7 @@ export function openStore(path: string) {
   db.exec(SCHEMA)
   migrate(db)
   ensureTrustTable(db)
-  return { ...conversationsOf(db), ...topicStore(db), ...erasureOf(db), ...schedulesOf(db), ...trustOf(db), ...trustLinesOf(db), ...inboxOf(db), ...messagesOf(db), ...stateOf(db), close: () => db.close() }
+  return { ...conversationsOf(db), ...threadStore(db), ...erasureOf(db), ...schedulesOf(db), ...trustOf(db), ...trustLinesOf(db), ...inboxOf(db), ...messagesOf(db), ...stateOf(db), close: () => db.close() }
 }
 
 function migrate(db: DatabaseSync) {
@@ -134,6 +135,8 @@ function conversationsOf(db: DatabaseSync) {
       .map(r => ({ key: r.key, chat: r.chat }))
   },
   name(key: string, place: string) { db.prepare('update conversations set place = ? where key = ?').run(place, key) },
+  hasChat: (chat: string) => db.prepare('select 1 from conversations where chat = ? limit 1').get(chat) !== undefined,
+  rechat(from: string, to: string) { db.prepare("update conversations set chat = ? where chat = ? and (key = 'dm' or key like 'dm#%')").run(to, from) },
   seen(key: string, c: Conversation, place: string, now: number) {
     upsertConversation.run(key, ...row(c), place, now, now)
   },

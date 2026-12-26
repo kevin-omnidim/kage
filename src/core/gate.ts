@@ -1,8 +1,9 @@
+import { saidAlways, saidUnderCard } from './yes-words.ts'
 import { ownerTypesIn } from './conversations.ts'
 import { noChannelTag, oneLine, quotedLine } from './text.ts'
 import { inboxCommand } from './inbox.ts'
 import { FOOTER_ID } from './outbound.ts'
-import { agentTag, filesTag, postedAsItself, postedByTrustedApp, typedByPerson, type SlackMessage } from './slack-message.ts'
+import { agentTag, filesTag, postedAsItself, postedByTrustedApp, SIDE_RE, typedByPerson, type SlackMessage } from './slack-message.ts'
 import type { Task } from './task.ts'
 import { appEntry } from './registry.ts'
 
@@ -31,7 +32,6 @@ export const DROPS = {
 type Drop = keyof typeof DROPS
 const drop = (reason: Drop): Trigger => ({ kind: 'drop', reason })
 
-const SIDE_RE = /^side:\s*/i
 const task = (text: string, isOwner: boolean, files: string, agent?: string): Trigger => {
   if (isOwner && /^status$/i.test(text)) return { kind: 'status' }
   if (isOwner && /^dream( now)?$/i.test(text.trim())) return { kind: 'dream' }
@@ -41,10 +41,7 @@ const task = (text: string, isOwner: boolean, files: string, agent?: string): Tr
   return side ? { kind: 'task', text: text.slice(side[0].length) + files, side: true } : { kind: 'task', text: text + files, ...(agent && { agent }) }
 }
 
-const CARD_YES = /^(y|yes|ok|okay|sure|approve|approved|go)\b(?!.*\b(no|not|don'?t|never|wait|but|stop|cancel|hold|later|after|first|away|until)\b)/i
-const CARD_NO = /^(n|no|deny|stop|cancel)\b/i
-export const cardAnswer = (plain: string): 'yes' | 'no' | undefined => CARD_YES.test(plain) ? 'yes' : CARD_NO.test(plain) ? 'no' : undefined
-const CARD_ALWAYS = /^always(,? (allow|allow it|fine|ok))?[.!]?$/i
+const OPENS_WITH_NO = /^(n|no|deny|stop|cancel)\b/i
 export function classify(m: SlackMessage, ids: Ids, card?: string, kagelets: { name: string; people: string[] }[] = []): Trigger {
   const isOwner = m.user === ids.owner
   const tag = agentTag(ids.bot, ids.name)
@@ -67,8 +64,9 @@ export function classify(m: SlackMessage, ids: Ids, card?: string, kagelets: { n
   if (inDm && !agent) {
     const plain = text.replaceAll('`', '').trim()
     if (card && !m.fromSocket) {
-      const behavior = CARD_YES.test(plain) ? 'allow' : CARD_NO.test(plain) ? 'deny' : null
-      if (CARD_ALWAYS.test(plain)) return { kind: 'verdict', request_id: card, behavior: 'allow', always: true }
+      const withoutOwnCode = plain.endsWith(` ${card}`) ? plain.slice(0, -card.length).trimEnd().replace(/,$/, '') : plain
+      const behavior = ({ yes: 'allow', no: 'deny', neither: undefined } as const)[saidUnderCard(withoutOwnCode) ?? (OPENS_WITH_NO.test(plain) ? 'no' : 'neither')]
+      if (saidAlways(plain)) return { kind: 'verdict', request_id: card, behavior: 'allow', always: true }
       return behavior ? { kind: 'verdict', request_id: card, behavior } : { kind: 'card', request_id: card }
     }
     const pick = !m.thread_ts || m.thread_ts === m.ts ? inboxCommand(text) : undefined
@@ -143,6 +141,13 @@ const INVISIBLE = /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}\u{1D173}-\u{1D17A}\u2
 export const withoutInvisible = (text: string) => text.replace(INVISIBLE, '')
 
 export const mayStop = (by: string, owner: string, starters: Map<string, string>, key: string) => by === owner || starters.get(key) === by
+
+const asksForThemselves = (t: Task, by: string) => t.from === by && !t.agent && !t.job && !t.scheduled && !t.need && !t.handoff && senderOf(t) !== 'owner'
+export const allAskedBy = (by: string, tasks: Task[]) => !!by && tasks.length > 0 && tasks.every(t => asksForThemselves(t, by))
+export function whatStops(by: string, owner: string, starters: Map<string, string>, key: string, ownTurn: () => boolean) {
+  const thread = key.split('#')[0]!
+  return mayStop(by, owner, starters, thread) ? 'thread' : key === thread && ownTurn() ? 'turn' : undefined
+}
 
 export function voiceTaskLine(question: string): string {
   const q = quotedLine(question)
