@@ -6,6 +6,14 @@ export const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}' ]
 const VERDICT = /^(yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|haan|nahi|theek hai|do it|go ahead|go for it|send it|please do|don't|do not|leave it|not now|stop|cancel)\b/
 export const isVerdict = (said: string, before: string) => before.includes('?') && VERDICT.test(norm(said))
 
+const QUESTION = /\?|^(what|whats|what's|who|who's|when|where|which|why|how|is|are|am|was|were|do|does|did|has|have|had|can|could|will|would|should|any|tell me)\b/i
+const LATE = { question: ['Hmm.', "Let's see.", 'Well.'], other: ['Okay.', 'Right.'] }
+export function leadIn(said: string, before: string, n: number): string | undefined {
+  if (norm(said).split(' ').length < 4 || isVerdict(said, before)) return
+  const from = QUESTION.test(said.trim()) ? LATE.question : LATE.other
+  return from[n % from.length]
+}
+
 const MARK = /\[(WORK|SKIP|LEARN)[^\]]*\]?/g
 export function speech(all: string, last: boolean): { sentences: string[]; work: boolean } {
   const cut = all.search(/\[(?!laugh|chuckle|sigh)/), open = (cut < 0 ? all : all.slice(0, cut)).replace(/[*_`#]+/g, '')

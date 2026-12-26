@@ -3,7 +3,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-if CommandLine.arguments.contains("--check") { checkKeys(); checkNumbers(); checkAloud(); checkWords(); exit(0) }
+if CommandLine.arguments.contains("--check") { checkKeys(); checkNumbers(); checkTrim(); checkAloud(); checkWords(); exit(0) }
 
 if CommandLine.arguments.contains("--voices") { print(VOICES.joined(separator: " ")); exit(0) }
 

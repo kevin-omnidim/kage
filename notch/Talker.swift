@@ -1,6 +1,6 @@
 import Foundation
 
-struct Said: Decodable { let id: Int?; let say: String?; let done: Bool?; let work: String?; let nudge: String?; let wait: Double?; let page: String?; let bot: String? }
+struct Said: Decodable { let id: Int?; let say: String?; let lead: Bool?; let done: Bool?; let work: String?; let nudge: String?; let wait: Double?; let page: String?; let bot: String? }
 
 @MainActor final class Talker {
   var heard: (Said) -> Void = { _ in }

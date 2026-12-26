@@ -3,11 +3,11 @@ import { appendFileSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { comingUp, goodMorning, handOver, isVerdict, mayLook, norm, seenAs, speech, type Line, type Session } from './talk-rules.ts'
+import { comingUp, goodMorning, handOver, isVerdict, leadIn, mayLook, norm, seenAs, speech, type Line, type Session } from './talk-rules.ts'
 
 const DIR = process.env.KAGE_DIR ?? join(homedir(), '.config/kage'), MODEL = process.env.KAGE_TALK_MODEL ?? 'sonnet'
 const CLAUDE = process.env.KAGE_TALK_CLAUDE ?? 'claude', OWNER = process.env.KAGE_TALK_OWNER || 'the owner'
-const LANES = 2, IDLE = 5 * 60_000, SLOW = 9000
+const LANES = 2, IDLE = 5 * 60_000, SLOW = 9000, LATE = 300
 const ENV = { ...Object.fromEntries(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN'].flatMap(k => process.env[k] ? [[k, process.env[k]!]] : [])), MAX_THINKING_TOKENS: '0' }
 const read = (path: string) => { try { return readFileSync(path, 'utf8') } catch { return '' } }
 const of = (bot: string, file: string) => join(DIR, 'bots', bot, file)
@@ -99,7 +99,7 @@ async function warm(name: string) {
 }
 
 type Turn = { text: string; lane: Lane; all: string; over: boolean; bad: boolean; id?: number; sent: number; cut: string }
-let turn: Turn | undefined, newest = 0
+let turn: Turn | undefined, newest = 0, leads = 0
 function think(text: string, cut = ''): Turn | undefined {
   const lane = lanes.find(l => !l.dead && !l.now)
   if (!lane) return
@@ -145,6 +145,8 @@ async function said(id: number, text: string, cut: string) {
   turn.text = text
   turn.id = id
   speak(turn)
+  const mine = turn, lead = leadIn(text, [...recent].reverse().find(l => l.by !== 'you')?.text ?? '', leads)
+  if (lead) setTimeout(() => { if (turn === mine && !mine.sent) { leads++; tell({ id, say: lead, lead: true }) } }, LATE)
 }
 
 const LOOK = (name: string) => `You are ${name}, ${OWNER}'s own agent. You look at what is going on and decide whether to speak up unasked, once, at the top of their screen. A needless interruption costs trust, so most of the time the answer is exactly SKIP.

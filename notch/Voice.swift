@@ -180,7 +180,7 @@ enum Bell { case sent, back, low, urgent }
       DispatchQueue.main.async { MainActor.assumeIsolated {
         guard self.turn == mine, last else { return }
         self.waiting.removeFirst()
-        if let next = self.waiting.first { self.now = self.parts[next] } else if self.left == 0, !self.open { self.stop() } else { self.now = nil }
+        if let next = self.waiting.first { self.now = self.parts[next]; self.started() } else if self.left == 0, !self.open { self.stop() } else { self.now = nil }
       } }
     }
   }
@@ -195,6 +195,26 @@ func freePort() -> Int {
   return Int(UInt16(bigEndian: at.sin_port))
 }
 
+struct Trim {
+  private var held = Data(), begun = false
+  mutating func add(_ piece: Data) -> Data? {
+    let loud = piece.withUnsafeBytes { raw in stride(from: 0, to: raw.count - 1, by: 2).contains { abs(Int(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0, as: Int16.self)))) > 100 } }
+    if !loud { held = begun ? held + piece : piece; return nil }
+    defer { held = Data(); begun = true }
+    return held + piece
+  }
+  func end() -> Data { begun ? Data(held.prefix(5760)) : Data() }
+}
+
+func checkTrim() {
+  let quiet = Data(count: 1920), loud = Data((0..<960).flatMap { _ in [UInt8(0), UInt8(8)] })
+  var t = Trim()
+  precondition(t.add(quiet) == nil && t.add(quiet) == nil && t.add(loud) == quiet + loud, "silence before the first word")
+  precondition(t.add(quiet) == nil && t.add(loud) == quiet + loud, "a pause inside stays")
+  for _ in 0..<9 { precondition(t.add(quiet) == nil) }
+  precondition(t.end().count == 5760 && Trim().end().isEmpty, "a short pause after the last word")
+}
+
 func spokenBy(_ port: Int, _ voice: String, _ text: String, _ piece: @Sendable (Data) async -> Void) async -> Bool {
   let mark = UUID().uuidString
   var ask = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/tts")!, timeoutInterval: 15)
@@ -205,15 +225,16 @@ func spokenBy(_ port: Int, _ voice: String, _ text: String, _ piece: @Sendable (
     do {
       let (bytes, back) = try await URLSession.shared.bytes(for: ask)
       guard (back as? HTTPURLResponse)?.statusCode == 200 else { return false }
-      var some = Data(), seen = 0
+      var some = Data(), seen = 0, trim = Trim()
       for try await b in bytes {
         seen += 1
         if seen <= 44 { continue }
         some.append(b)
-        if some.count == 4800 { await piece(some); some = Data() }
+        if some.count == 1920 { if let heard = trim.add(some) { await piece(heard) }; some = Data() }
       }
       if some.count % 2 == 1 { some.removeLast() }
-      await piece(some)
+      if let heard = trim.add(some) { await piece(heard) }
+      await piece(trim.end())
       return seen > 44
     } catch let e as URLError where e.code == .cannotConnectToHost { try? await Task.sleep(for: .milliseconds(100)) } catch { return false }
   }

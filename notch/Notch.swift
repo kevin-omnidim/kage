@@ -26,7 +26,7 @@ let SPOKEN_MARK = "🎙"
   var pointed: () -> Bool = { false }
   var notch = CGSize(width: 185, height: 32)
   private var from = 0.0, looks: [String: Int] = [:], follow: Task<Void, Never>?, fold: Task<Void, Never>?, gate: Task<Void, Never>?, missed: String?, unheard: Double?, again: (() -> Void)?, paused: Double?, take = 0, turns = 0, awaiting: Double?, said: String?, talkingTo = "", talkUntil = Date.distantPast
-  private var quickly: Int?, talked: [Line] = [], acked = false, cut = "", partial: AnyCancellable?, clock: [String: Int] = [:], idle = 0.0, looked = Date.distantPast, nudgeEnds = Date.distantPast, nudgePage: String?
+  private var quickly: Int?, talked: [Line] = [], acked = false, leading = false, cut = "", partial: AnyCancellable?, clock: [String: Int] = [:], idle = 0.0, looked = Date.distantPast, nudgeEnds = Date.distantPast, nudgePage: String?
 
   init() {
     partial = ear.$heard.removeDuplicates().debounce(for: .milliseconds(250), scheduler: DispatchQueue.main).sink { [weak self] text in
@@ -177,7 +177,7 @@ let SPOKEN_MARK = "🎙"
     let now = Date().timeIntervalSince1970 * 1000
     page = nil; problem = nil; sending = nil; answered = nil; said = nil; bodyHeight = 60
     from = min(now - 5000, unheard ?? now); awaiting = now; asked = now; heardIt(); talkingTo = id; talkUntil = Date() + 1800; topic = text
-    acked = false; answering = ""; clock = ["words": since(ear.ended)]
+    acked = false; answering = ""; leading = false; clock = ["words": since(ear.ended)]
     voice.ring(.sent)
     move(.sent)
     fold?.cancel()
@@ -207,14 +207,17 @@ let SPOKEN_MARK = "🎙"
     if let text = s.nudge, let bot = s.bot { return speakUp(bot, text, wait: s.wait ?? 1800, page: s.page) }
     guard let id = s.id, id == quickly else { return }
     if let text = s.say {
-      if answering.isEmpty { voice.openMouth(); tone = "plain"; clock["thought"] = since(ear.ended); fold?.cancel(); move(.say) }
-      answering += (answering.isEmpty ? "" : " ") + text
+      if answering.isEmpty, !leading { voice.openMouth(); tone = "plain"; fold?.cancel(); move(.say) }
+      if s.lead == true { leading = true } else {
+        if answering.isEmpty { clock["thought"] = since(ear.ended) }
+        answering += (answering.isEmpty ? "" : " ") + text
+      }
       voice.add(Part(who: shown, text: numbersInWords(plain(text))), voice: voiceOf(shown))
     }
     guard s.done == true else { return }
     follow?.cancel(); quickly = nil
     let now = Date().timeIntervalSince1970 * 1000, text = topic ?? ""
-    if answering.isEmpty { return handOver(shown, text, s.work ?? text) }
+    if answering.isEmpty { if leading { voice.closeMouth() }; return handOver(shown, text, s.work ?? text) }
     voice.closeMouth()
     talked = talked.suffix(20) + (s.work == nil ? [Line(by: "you", text: text, at: self.asked ?? now)] : []) + [Line(by: "bot", text: answering, at: s.work == nil ? now : now + 1500)]
     talkUntil = Date() + 1800
@@ -234,6 +237,7 @@ let SPOKEN_MARK = "🎙"
 
   private func sounded() {
     guard clock["words"] != nil, clock["sound"] == nil else { return }
+    if leading, clock["lead"] == nil { clock["lead"] = since(ear.ended); return }
     clock["sound"] = since(ear.ended)
     Kage.keepTime(clock)
   }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { comingUp, goodMorning, handOver, isVerdict, mayLook, MOST_A_DAY, norm, seenAs, speech } from '../talk-rules.ts'
+import { comingUp, goodMorning, handOver, isVerdict, leadIn, mayLook, MOST_A_DAY, norm, seenAs, speech } from '../talk-rules.ts'
 
 test('sentences come out as soon as each one ends, and marks are never spoken', () => {
   assert.deepEqual(speech('It is live. It went', false), { sentences: ['It is live.'], work: false })
@@ -54,4 +54,12 @@ test('the morning is said once, on its own day, and not in the night before', ()
   assert.equal(goodMorning(file, '2026-12-27', 9, [{ at: 1, by: 'bot', text: 'Good morning Ana.' }]), undefined)
   assert.equal(goodMorning('', '2026-12-27', 9, []), undefined)
   assert.deepEqual(goodMorning(JSON.stringify({ day: '2026-12-27', say: 'Hi.', page: 'https://x.y' }), '2026-12-27', 9, []), { text: 'Hi.' })
+})
+
+test('a late answer gets a short lead-in that fits the turn, and a yes or a few words get none', () => {
+  assert.equal(leadIn('When is the auditor call?', '', 0), 'Hmm.')
+  assert.equal(leadIn('when is the auditor call', '', 1), "Let's see.")
+  assert.equal(leadIn('Move the auditor call to Friday.', '', 0), 'Okay.')
+  assert.equal(leadIn('Yes, please send it to Jo', 'Shall I send it?', 0), undefined)
+  assert.equal(leadIn('Thanks, that is', '', 0), undefined)
 })
