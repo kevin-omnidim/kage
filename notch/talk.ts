@@ -98,14 +98,15 @@ async function warm(name: string) {
   while (lanes.length < LANES) lanes.push(new Lane(prompt))
 }
 
-type Turn = { text: string; lane: Lane; all: string; over: boolean; bad: boolean; id?: number; sent: number; cut: string }
+type Turn = { text: string; lane: Lane; all: string; over: boolean; bad: boolean; open: boolean; id?: number; sent: number; cut: string }
 let turn: Turn | undefined, newest = 0, leads = 0
-function think(text: string, cut = ''): Turn | undefined {
+const OPEN = 'The microphone is open, so it also picks up other people, a video and them talking to someone else. When the words are plainly not for you, write exactly [SKIP] and nothing else. A question, a request, your name, or a reply to what you last said is for you, and so is anything you are unsure about.\n'
+function think(text: string, cut = '', open = false): Turn | undefined {
   const lane = lanes.find(l => !l.dead && !l.now)
   if (!lane) return
-  const t: Turn = { text, lane, all: '', over: false, bad: false, sent: 0, cut }, since = recent.slice(lane.told < 0 ? recent.length : lane.told)
+  const t: Turn = { text, lane, all: '', over: false, bad: false, open, sent: 0, cut }, since = recent.slice(lane.told < 0 ? recent.length : lane.told)
   lane.told = recent.length
-  lane.ask(`${since.length ? `Since your last turn:\n${since.map(l => `${who(l)}: ${l.text}`).join('\n')}\n\n` : ''}Now: ${clock()}${cut ? `\nYou were cut off while saying: ${cut}` : ''}\n${OWNER} says (it may replace an unfinished version you saw): ${text}`, {
+  lane.ask(`${since.length ? `Since your last turn:\n${since.map(l => `${who(l)}: ${l.text}`).join('\n')}\n\n` : ''}Now: ${clock()}${cut ? `\nYou were cut off while saying: ${cut}` : ''}\n${open ? OPEN : ''}${OWNER} says (it may replace an unfinished version you saw): ${text}`, {
     text: all => { t.all = all; speak(t) },
     end: (all, bad) => { t.all = all; t.over = true; t.bad = bad; speak(t) },
   })
@@ -119,6 +120,7 @@ function speak(t: Turn) {
   for (const s of sentences.slice(t.sent)) { t.sent++; tell({ id: t.id, say: s }) }
   if (!t.over) return
   turn = undefined
+  if (t.open && !t.bad && !sentences.length && !work && t.all.includes('[SKIP')) return tell({ id: t.id, done: true, skip: true })
   const before = [...recent].reverse().find(l => l.by !== 'you')?.text ?? '', pass = failed || t.bad || work || isVerdict(t.text, before)
   const mine: Line[] = [{ at: Date.now() - 1, by: 'you', text: t.text }, ...sentences.length ? [{ at: Date.now(), by: 'bot', text: sentences.join(' ') }] : []]
   recent.push(...mine)
@@ -127,25 +129,25 @@ function speak(t: Turn) {
   if (pass) quick = []; else quick.push(...mine)
 }
 
-function hear(text: string, cut: string) {
+function hear(text: string, cut: string, open: boolean) {
   if (norm(text).split(' ').length < 2 || turn && norm(turn.text) === norm(text)) return
   forget()
-  turn = think(text, cut)
+  turn = think(text, cut, open)
 }
-async function said(id: number, text: string, cut: string) {
+async function said(id: number, text: string, cut: string, open: boolean) {
   newest = id
   await starting
   rest()
   if (!turn || norm(turn.text) !== norm(text) || turn.bad) {
     forget()
-    for (let i = 0; i < 40 && !(turn = think(text, cut)); i++) { if (lanes.every(l => l.dead)) await warm(bot); await new Promise(r => setTimeout(r, 50)) }
+    for (let i = 0; i < 40 && !(turn = think(text, cut, open)); i++) { if (lanes.every(l => l.dead)) await warm(bot); await new Promise(r => setTimeout(r, 50)) }
   }
   if (newest !== id) return
   if (!turn) return tell({ id, done: true, work: handOver(text, quick) })
   turn.text = text
   turn.id = id
   speak(turn)
-  const mine = turn, lead = leadIn(text, [...recent].reverse().find(l => l.by !== 'you')?.text ?? '', leads)
+  const mine = turn, lead = open ? undefined : leadIn(text, [...recent].reverse().find(l => l.by !== 'you')?.text ?? '', leads)
   if (lead) setTimeout(() => { if (turn === mine && !mine.sent) { leads++; tell({ id, say: lead, lead: true }) } }, LATE)
 }
 
@@ -188,14 +190,14 @@ function nudge(name: string, text: string, more: { wait?: number; page?: string 
   tell({ nudge: text, bot: name, ...more })
 }
 
-type Order = { warm?: string; hear?: string; said?: string; id?: number; cut?: string; stop?: true; check?: string; back?: boolean; told?: string; nudged?: string; opened?: boolean }
+type Order = { warm?: string; hear?: string; said?: string; id?: number; cut?: string; open?: boolean; stop?: true; check?: string; back?: boolean; told?: string; nudged?: string; opened?: boolean }
 createInterface({ input: process.stdin }).on('line', l => {
   let o: Order
   try { o = JSON.parse(l) } catch { return }
   if (o.warm) starting = warm(o.warm).catch(e => console.error(e))
   if (o.stop) { forget(); newest = 0 }
-  if (o.hear !== undefined) hear(o.hear, o.cut ?? '')
-  if (o.said !== undefined && o.id !== undefined) void said(o.id, o.said, o.cut ?? '')
+  if (o.hear !== undefined) hear(o.hear, o.cut ?? '', o.open === true)
+  if (o.said !== undefined && o.id !== undefined) void said(o.id, o.said, o.cut ?? '', o.open === true)
   if (o.told) recent.push({ at: Date.now(), by: 'bot', text: o.told })
   if (o.nudged && o.check) {
     appendFileSync(of(o.check, 'nudges.jsonl'), `${JSON.stringify({ at: Date.now(), by: 'you', text: o.opened ? 'opened it' : 'let it pass' })}\n`, { mode: 0o600 })

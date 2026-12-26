@@ -31,6 +31,13 @@ Kage Notch is a small Mac app, apart from Herdr, so it works over any app and in
 
 **Talk to it:** hold Control and Option, speak, and let go. A soft tick, and your words show for 4 seconds; then a small face with a clock waits with you. They go to Soul (or to the bot whose card is open). Hold the keys again to go on, also while the bot speaks: it stops and listens.
 
+**Talk without holding the keys:** tap Control and Option together twice, quickly. Then just talk: the notch notices about a second after you stop, answers, and listens again.
+
+- It ends when you tap both keys twice again, say goodbye, press nothing and say nothing for 12 seconds, or close the notch. It also ends when another app uses the microphone or an answer needs your yes on a card.
+- The microphone is closed while the bot speaks, so it never hears itself. To cut in, hold the two keys and talk; the talk goes on afterwards.
+- Words that are plainly for someone else (a video, a person in the room) are dropped: not answered, not kept, not handed over. They still go to Claude to be judged. After three in a row the talk ends. It can misjudge, so hold the keys in a loud room.
+- The result of a job is told when you next fall quiet for 12 seconds.
+
 **Two of the same bot answer you.** The quick voice (`notch/talk.ts`) is always free: it has no tools, reads the bot's notes, and starts to answer about 2 seconds after you let go. When the answer is not there 0.3 seconds after your words are written down, it first says one short lead-in, such as "Hmm." or "Okay.", at most once per turn. A yes or no, or fewer than four words, gets none. The working bot has the tools, may be busy, and does the jobs.
 
 | You say | What happens |
@@ -179,5 +186,6 @@ Bots use the same `harness.maxSessions` slots as your threads. In a room each bo
 - 2026-12-23: Control and Option are the talk keys, because Wispr Flow uses fn, and fn with Control. The app reads the state of the keys 20 times a second, which needs no permission; a real key listener needs access to all typing.
 - 2026-12-23: Pocket TTS, not the Mac's voices or Kokoro. macOS gives an app only its basic Indian English voice, which sounds bad. On an M3 Pro, Pocket has a short sentence ready in 0.8 s from a cold start and needs no Python; Kokoro needed 2.1 s for one with its model already loaded.
 - 2026-12-26: the morning is written the evening before and only shown in the morning, because a laptop with its lid closed sleeps: jobs planned for 07:45 finished minutes after the lid opened.
+- 2026-12-26: talking without the keys is a double tap and takes turns, with the microphone closed while the bot speaks. Cutting in by voice would need echo removal, and a bot that hears itself answers itself. A double tap, because Control and Option together are easily touched once. The end of a turn is no new word for 0.9 seconds and a quiet microphone; the answer is already being made in that second. The first rehearsal answered a voice in the room, so words for others are now dropped, as Kage's own call does.
 - 2026-12-26: a lead-in when the answer is late, and no silence around a sentence. Pocket TTS starts most sentences with 0.2 to 0.55 seconds of silence, which the times counted as sound. With six questions asked twice, the first thing to hear came after 0.92 instead of 2.15 seconds, and the first word of the answer after 1.94 instead of 2.15 (medians). The lead-in is a fixed rule, late only and one per turn, because a repeated filler sounds robotic ([Agora](https://docs.agora.io/en/ai/build/shape-the-conversation/filler-words.md)); `sound` still times the real answer, so the lead-in cannot flatter it. To drop it, set `LATE` in `notch/talk.ts` very high.
 - 2026-12-26: the quick voice's rules now name two kinds of turn, talk and job, with six examples. Both models then got 14 of 14 made-up turns right, and it no longer speaks of "the working" bot. Sonnet stays: Haiku started about 0.2 s sooner but once named a wrong weekday. Thinking after a shorter pause (0.1 s instead of 0.25 s) gave no gain, so it was dropped.

@@ -24,6 +24,9 @@ let SPOKEN_MARK = "🎙"
   @Published private(set) var answering = ""
   let voice = Voice(), ear = Ear(), talker = Talker()
   var pointed: () -> Bool = { false }
+  @Published private(set) var free = false
+  var holding = false, script: [String] = [], scripted = false
+  private var hands: Task<Void, Never>?, strangers = 0
   var notch = CGSize(width: 185, height: 32)
   private var from = 0.0, looks: [String: Int] = [:], follow: Task<Void, Never>?, fold: Task<Void, Never>?, gate: Task<Void, Never>?, missed: String?, unheard: Double?, again: (() -> Void)?, paused: Double?, take = 0, turns = 0, awaiting: Double?, said: String?, talkingTo = "", talkUntil = Date.distantPast
   private var quickly: Int?, talked: [Line] = [], acked = false, leading = false, cut = "", partial: AnyCancellable?, clock: [String: Int] = [:], idle = 0.0, looked = Date.distantPast, nudgeEnds = Date.distantPast, nudgePage: String?
@@ -31,7 +34,7 @@ let SPOKEN_MARK = "🎙"
   init() {
     partial = ear.$heard.removeDuplicates().debounce(for: .milliseconds(250), scheduler: DispatchQueue.main).sink { [weak self] text in
       guard let self, mode == .listen, !text.isEmpty, chat?.members == nil else { return }
-      talker.tell(["hear": text, "cut": cut])
+      talker.tell(["hear": text, "cut": cut, "open": free && !holding])
     }
     talker.heard = { [weak self] in self?.told($0) }
     voice.started = { [weak self] in self?.sounded() }
@@ -122,6 +125,7 @@ let SPOKEN_MARK = "🎙"
   private func drop() { quickly = nil; talker.tell(["stop": true]); follow?.cancel(); fold?.cancel(); gate?.cancel(); gate = nil }
 
   func close() {
+    free = false; hands?.cancel()
     drop(); voice.stop(); awaiting = nil; heardIt()
     let next = missed.flatMap { id in pending.first { $0.id == id } }
     missed = nil
@@ -144,6 +148,45 @@ let SPOKEN_MARK = "🎙"
     do { try ear.start(names: chats.map(\.title) + ["Kage"] + Kage.words(), file: file) } catch { tell(error.localizedDescription) }
   }
 
+  func talkFreely() {
+    if free, mode != .wait { ear.cancel(); return close() }
+    free = true; strangers = 0
+    if mode != .listen { reopen() }
+    hands?.cancel()
+    hands = Task {
+      var pause: Pause?, mine = -1, over = -1, done = 0
+      while free, !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(100))
+        let now = ProcessInfo.processInfo.systemUptime
+        if mode == .listen, !holding {
+          if note != nil { free = false; return }
+          if !ear.live || over == take { continue }
+          if mine != take { mine = take; pause = Pause(at: now) }
+          switch pause?.read(ear.heard, level: ear.level, at: now) {
+          case .done: over = take; finishListening()
+          case .nobody:
+            if paused == nil {
+              let id = shown
+              ear.cancel()
+              if missed != id { return close() }
+              free = false; missed = nil; move(.small)
+              return bring(id)
+            }
+            cancelListening()
+          default: break
+          }
+        } else if [.say, .card].contains(mode), !voice.speaking, quickly == nil, gate == nil, page?.card == nil, awaiting == nil || acked, (drafts[shown] ?? "").isEmpty {
+          done += 1
+          if done < 3 { continue }
+          done = 0
+          if microphoneInUse() { free = false; return }
+          reopen()
+        } else { done = 0 }
+      }
+    }
+  }
+  private func reopen() { if scripted, script.isEmpty { return close() }; listen(file: script.isEmpty ? nil : script.removeFirst()) }
+
   func cancelListening() { ear.cancel(); if mode == .listen { giveUp() } }
   private func giveUp() {
     if let again { read(shown, unread: 0, aloud: false); move(.small); return again() }
@@ -155,14 +198,18 @@ let SPOKEN_MARK = "🎙"
 
   func stopListening() {
     if mode != .listen || note != nil { return ear.cancel() }
+    finishListening(byHand: true)
+  }
+  private func finishListening(byHand: Bool = false) {
     let id = shown, mine = take
-    if ear.heard.contains(" "), chat?.members == nil { talker.tell(["hear": ear.heard, "cut": cut]) }
+    if ear.heard.contains(" "), chat?.members == nil { talker.tell(["hear": ear.heard, "cut": cut, "open": free && !byHand]) }
     Task {
       do {
         let text = try await ear.finish()
         if mode != .listen || take != mine { return }
+        if free, isGoodbye(text) { return close() }
         if text.isEmpty { return tell("I did not catch that.") }
-        ask(id, text)
+        ask(id, text, open: free && !byHand)
       } catch { if take == mine { tell(error.localizedDescription) } }
     }
   }
@@ -173,7 +220,7 @@ let SPOKEN_MARK = "🎙"
     fold = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled, mode == .listen { giveUp() } }
   }
 
-  private func ask(_ id: String, _ text: String) {
+  private func ask(_ id: String, _ text: String, open: Bool) {
     let now = Date().timeIntervalSince1970 * 1000
     page = nil; problem = nil; sending = nil; answered = nil; said = nil; bodyHeight = 60
     from = min(now - 5000, unheard ?? now); awaiting = now; asked = now; heardIt(); talkingTo = id; talkUntil = Date() + 1800; topic = text
@@ -182,7 +229,7 @@ let SPOKEN_MARK = "🎙"
     move(.sent)
     fold?.cancel()
     fold = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled, mode == .sent { move(.wait) } }
-    if chat?.members == nil, let turn = talker.answer(text, cut: cut) {
+    if chat?.members == nil, let turn = talker.answer(text, cut: cut, open: open) {
       quickly = turn
       follow = Task { try? await Task.sleep(for: .seconds(12)); if !Task.isCancelled, quickly == turn { quickly = nil; handOver(id, text, text) } }
     } else { handOver(id, text, text) }
@@ -216,6 +263,11 @@ let SPOKEN_MARK = "🎙"
     }
     guard s.done == true else { return }
     follow?.cancel(); quickly = nil
+    if s.skip == true {
+      awaiting = nil; strangers += 1
+      return free && strangers < 3 ? reopen() : close()
+    }
+    strangers = 0
     let now = Date().timeIntervalSince1970 * 1000, text = topic ?? ""
     if answering.isEmpty { if leading { voice.closeMouth() }; return handOver(shown, text, s.work ?? text) }
     voice.closeMouth()

@@ -3,7 +3,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-if CommandLine.arguments.contains("--check") { checkKeys(); checkNumbers(); checkTrim(); checkAloud(); checkWords(); exit(0) }
+if CommandLine.arguments.contains("--check") { checkKeys(); checkNumbers(); checkTrim(); checkFree(); checkAloud(); checkWords(); exit(0) }
 
 if CommandLine.arguments.contains("--voices") { print(VOICES.joined(separator: " ")); exit(0) }
 
@@ -63,6 +63,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
       for file in files {
         try? await Task.sleep(for: .seconds(Double(Kage.env["KAGE_NOTCH_GAP"] ?? "") ?? 9))
         if file == "tap" { tap(); continue }
+        if file == "free" { notch.script = files.filter { $0 != "free" }; notch.scripted = true; notch.talkFreely(); return }
         if file == "mic" { notch.listen(); try? await Task.sleep(for: .seconds(6)); notch.stopListening(); continue }
         notch.listen(file: file)
         notch.stopListening()
@@ -80,9 +81,10 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
   func readKeys() {
     let state = CGEventSourceStateID.combinedSessionState
     switch keys.read(CGEventSource.flagsState(state), typed: CGEventSource.counterForEventType(state, eventType: .keyDown), at: ProcessInfo.processInfo.systemUptime) {
-    case .start: notch.listen()
-    case .send: notch.stopListening()
-    case .cancel: notch.cancelListening()
+    case .start: notch.holding = true; notch.listen()
+    case .send: notch.holding = false; notch.stopListening()
+    case .cancel: notch.holding = false; notch.cancelListening()
+    case .free: notch.holding = false; notch.talkFreely()
     case .none: break
     }
   }
@@ -125,6 +127,7 @@ final class Host: NSHostingView<AnyView> { override func acceptsFirstMouse(for e
     }
     menu.addItem(.separator())
     menu.addItem(withTitle: "Hold Control + Option to Talk", action: nil, keyEquivalent: "")
+    menu.addItem(withTitle: "Tap Both Twice to Talk Hands-Free", action: nil, keyEquivalent: "")
     let login = menu.addItem(withTitle: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
     login.target = self
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off

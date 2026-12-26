@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 
 struct TalkKeys {
-  enum Act: Equatable { case none, start, send, cancel }
-  private var since: Double?, on = false, spoiled = false, typed: UInt32 = 0
+  enum Act: Equatable { case none, start, send, cancel, free }
+  private var since: Double?, on = false, spoiled = false, typed: UInt32 = 0, tapped = -1.0
 
   mutating func read(_ flags: CGEventFlags, typed now: UInt32, at time: Double) -> Act {
     let all: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand, .maskShift, .maskSecondaryFn], held = flags.intersection(all)
@@ -15,10 +15,13 @@ struct TalkKeys {
       return .none
     }
     if !held.isSubset(of: [.maskControl, .maskAlternate]), since != nil { return spoil() }
-    let was = on
+    let was = on, brief = since.map { time - $0 < 0.3 } ?? false
     if held.isEmpty { spoiled = false } else if since != nil { spoiled = true }
     since = nil; on = false
-    return was ? .send : .none
+    if !brief { return was ? .send : .none }
+    let twice = time - tapped < 0.6
+    tapped = twice ? -1 : time
+    return twice ? .free : was ? .cancel : .none
   }
   private mutating func spoil() -> Act { let was = on; since = nil; on = false; spoiled = true; return was ? .cancel : .none }
 }
@@ -31,4 +34,6 @@ func checkKeys() {
   precondition(play([(both, 0, 0), (both, 0, 0.2), (both, 1, 0.4), (both, 1, 1), ([], 1, 2), (both, 1, 3), (both, 1, 3.2)]) == [.start, .cancel, .start])
   precondition(play([(both, 0, 0), (both, 0, 0.2), (both.union(.maskCommand), 0, 0.4), ([], 0, 1)]) == [.start, .cancel])
   precondition(play([(both, 0, 0), ([], 0, 0.1)]) == [])
+  precondition(play([(both, 0, 0), ([], 0, 0.1), (both, 0, 0.3), ([], 0, 0.4)]) == [.free])
+  precondition(play([(both, 0, 0), ([], 0, 0.1), (both, 0, 2), ([], 0, 2.1)]) == [])
 }
