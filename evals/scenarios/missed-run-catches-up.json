@@ -11,7 +11,7 @@
   "expect": {
     "tasks": [
       { "key": "CTEST1:5.5", "match": "^Scheduled run of job j1" },
-      { "key": "CTEST1:5.5", "match": "^Late: due at 2026-11-15 09:00, missed 1 run\\.\\nScheduled run of job j1" }
+      { "key": "CTEST1:5.5", "match": "^Late: due at 2026-11-15 09:00, missed 1 run \\(Kage was off or the Mac asleep\\)\\. It is now 2026-11-15 12:00: do this run for now, covering everything since it was due\\.\\nScheduled run of job j1" }
     ],
     "dms": []
   }
