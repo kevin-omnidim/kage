@@ -26,7 +26,7 @@ let SPOKEN_MARK = "🎙"
   var pointed: () -> Bool = { false }
   var notch = CGSize(width: 185, height: 32)
   private var from = 0.0, looks: [String: Int] = [:], follow: Task<Void, Never>?, fold: Task<Void, Never>?, gate: Task<Void, Never>?, missed: String?, unheard: Double?, again: (() -> Void)?, paused: Double?, take = 0, turns = 0, awaiting: Double?, said: String?, talkingTo = "", talkUntil = Date.distantPast
-  private var quickly: Int?, talked: [Line] = [], acked = false, cut = "", partial: AnyCancellable?, clock: [String: Int] = [:], idle = 0.0, looked = Date.distantPast, nudgeEnds = Date.distantPast
+  private var quickly: Int?, talked: [Line] = [], acked = false, cut = "", partial: AnyCancellable?, clock: [String: Int] = [:], idle = 0.0, looked = Date.distantPast, nudgeEnds = Date.distantPast, nudgePage: String?
 
   init() {
     partial = ear.$heard.removeDuplicates().debounce(for: .milliseconds(250), scheduler: DispatchQueue.main).sink { [weak self] text in
@@ -204,7 +204,7 @@ let SPOKEN_MARK = "🎙"
   private func since(_ then: Date) -> Int { Int(Date().timeIntervalSince(then) * 1000) }
 
   private func told(_ s: Said) {
-    if let text = s.nudge, let bot = s.bot { return speakUp(bot, text, soon: s.soon == true) }
+    if let text = s.nudge, let bot = s.bot { return speakUp(bot, text, wait: s.wait ?? 1800, page: s.page) }
     guard let id = s.id, id == quickly else { return }
     if let text = s.say {
       if answering.isEmpty { voice.openMouth(); tone = "plain"; clock["thought"] = since(ear.ended); fold?.cancel(); move(.say) }
@@ -247,10 +247,10 @@ let SPOKEN_MARK = "🎙"
     talker.tell(["check": soul.id, "back": back])
   }
 
-  private func speakUp(_ bot: String, _ text: String, soon: Bool) {
+  private func speakUp(_ bot: String, _ text: String, wait: Double, page: String?) {
     guard [.hidden, .small].contains(mode), gate == nil, !microphoneInUse() else { return }
     passed(opened: false)
-    nudge = text; shown = bot; nudgeEnds = Date() + (soon ? 600 : 1800)
+    nudge = text; shown = bot; nudgeEnds = Date() + wait; nudgePage = page
     voice.ring(.back)
     move(.peek)
     fold?.cancel()
@@ -266,7 +266,8 @@ let SPOKEN_MARK = "🎙"
   private func sayNudge() {
     guard let text = nudge else { return }
     passed(opened: true)
-    drop(); page = nil; tone = "plain"; topic = "something I noticed"; asked = nil
+    drop(); page = nil; tone = "plain"; topic = nudgePage == nil ? "something I noticed" : "your morning"; asked = nil
+    if let nudgePage { NSWorkspace.shared.open(URL(fileURLWithPath: nudgePage)) }
     from = Date().timeIntervalSince1970 * 1000
     talked = talked.suffix(20) + [Line(by: "bot", text: text, at: from)]
     answering = text

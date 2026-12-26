@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { comingUp, handOver, isVerdict, mayLook, MOST_A_DAY, norm, seenAs, speech } from '../talk-rules.ts'
+import { comingUp, goodMorning, handOver, isVerdict, mayLook, MOST_A_DAY, norm, seenAs, speech } from '../talk-rules.ts'
 
 test('sentences come out as soon as each one ends, and marks are never spoken', () => {
   assert.deepEqual(speech('It is live. It went', false), { sentences: ['It is live.'], work: false })
@@ -44,4 +44,14 @@ test('it looks for something to say only when things changed, not too often and 
   assert.equal(mayLook({ ...base, today: MOST_A_DAY }), false)
   assert.equal(seenAs([{ id: 'b', name: 'x', state: 'done' }, { id: 'a', name: 'y', state: 'working' }]), 'a working\nb done')
   assert.equal(norm('  What’s UP, Soul?! '), 'what s up soul')
+})
+
+test('the morning is said once, on its own day, and not in the night before', () => {
+  const file = JSON.stringify({ day: '2026-12-27', say: 'Good morning Ana.', page: '/tmp/m.html' })
+  assert.deepEqual(goodMorning(file, '2026-12-27', 9, []), { text: 'Good morning Ana.', page: '/tmp/m.html' })
+  assert.equal(goodMorning(file, '2026-12-28', 9, []), undefined)
+  assert.equal(goodMorning(file, '2026-12-27', 1, []), undefined)
+  assert.equal(goodMorning(file, '2026-12-27', 9, [{ at: 1, by: 'bot', text: 'Good morning Ana.' }]), undefined)
+  assert.equal(goodMorning('', '2026-12-27', 9, []), undefined)
+  assert.deepEqual(goodMorning(JSON.stringify({ day: '2026-12-27', say: 'Hi.', page: 'https://x.y' }), '2026-12-27', 9, []), { text: 'Hi.' })
 })
