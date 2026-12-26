@@ -31,6 +31,13 @@ export function comingUp(brief: string, day: string, now: Date): { key: string; 
   }
 }
 
+export function goodMorning(raw: string, day: string, hour: number, told: readonly Line[]): { text: string; page?: string } | undefined {
+  let m: { day?: unknown; say?: unknown; page?: unknown }
+  try { m = JSON.parse(raw) } catch { return }
+  if (m.day !== day || typeof m.say !== 'string' || !m.say || hour < 5 || told.some(t => t.text === m.say)) return
+  return { text: m.say, ...typeof m.page === 'string' && /^\/.+\.html$/.test(m.page) && { page: m.page } }
+}
+
 export const MOST_A_DAY = 8
 const GAP = 30 * 60_000, GAP_BACK = 10 * 60_000
 export function mayLook(o: { now: number; back: boolean; looked: number; today: number; same: boolean }): boolean {
