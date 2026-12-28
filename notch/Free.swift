@@ -3,7 +3,6 @@ import Foundation
 let HUSH = 0.9
 let NOBODY = 12.0
 
-/// Decides from the words so far and the loudness when someone who talks without holding the keys has finished.
 struct Pause {
   private var words = "", changed: Double?, loud = 0.0, last: Double?
   let began: Double

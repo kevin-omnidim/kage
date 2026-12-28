@@ -12,7 +12,7 @@ enum Bell { case sent, back, low, urgent }
   var started: () -> Void = {}
   private let engine = AVAudioEngine(), mouth = AVAudioPlayerNode(), bell = AVAudioPlayerNode()
   private let sound = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: 1, interleaved: false)!
-  private var turn = 0, simpleTurn = -1, open = false, parts: [Part] = [], names: [String] = [], waiting: [Int] = [], left = 0, actor: Process?, script: FileHandle?, quick: Process?, leash: FileHandle?, port = 0, rest: Task<Void, Never>?, made: [Int: Data] = [:], whole: Set<Int> = [], due = 0
+  private var turn = 0, simpleTurn = -1, open = false, parts: [Part] = [], names: [String] = [], waiting: [Int] = [], left = 0, actor: Process?, script: FileHandle?, quick: Process?, leash: FileHandle?, port = 0, rest: Task<Void, Never>?, kept: [(key: String, data: Data)] = [], given: Set<String> = [], coming: [String] = [], comingTurn = 1_000_000_000, base = 0, made: [Int: Data] = [:], whole: Set<Int> = [], due = 0
   private let simple = Kage.env["KAGE_VOICE_BIN"] ?? Bundle.main.bundlePath + "/Contents/Resources/pocket-tts"
   private let python = Kage.env["KAGE_ACTOR"] ?? Kage.home + "/Library/Application Support/Kage Notch/voice/bin/python"
   private let acting = Kage.env["KAGE_ACTOR_SCRIPT"] ?? Bundle.main.bundlePath + "/Contents/Resources/voice.py"
@@ -57,7 +57,38 @@ enum Bell { case sent, back, low, urgent }
     stop()
     parts = what; names = what.map { voice($0.who) }; left = what.count
     if parts.isEmpty || !begin() { return }
-    if quick { simply(0) } else if start() { ask(zip(names, parts).map { ["voice": $0, "text": $1.text, "tone": $1.tone] }) } else { simply(0) }
+    let have = Array(zip(names, parts).map { stored($0, $1) }.prefix { $0 != nil })
+    for (i, data) in have.enumerated() { play(i, data!) }
+    base = have.count
+    if base == parts.count { return }
+    if base == 0 ? !quick && start() : actor?.isRunning == true { ask(zip(names, parts).dropFirst(base).map { wish($0, $1) }) } else { simply(base) }
+  }
+
+  func prepare(_ what: [Part], voice: (String) -> String) {
+    let missing = what.map { (voice($0.who), $0) }.filter { stored($0, $1) == nil && !given.contains(key($0, $1)) }
+    if missing.isEmpty || !coming.isEmpty { return }
+    coming = missing.map { key($0, $1) }; comingTurn += 1
+    if start() { return send(comingTurn, missing.map { wish($0, $1) }) }
+    warmQuick()
+    let at = port
+    Task {
+      for (name, part) in missing {
+        var sound = Data()
+        let good = await spokenBy(at, simpleName(name), withoutTags(part.text)) { piece in await MainActor.run { sound.append(piece) } }
+        if good { keep(key(name, part), sound) } else { given.insert(key(name, part)) }
+      }
+      coming = []
+    }
+  }
+  private func key(_ name: String, _ part: Part) -> String { [name, part.tone, part.text].joined(separator: "\n") }
+  private func wish(_ name: String, _ part: Part) -> [String: String] { ["voice": name, "text": part.text, "tone": part.tone] }
+  private func stored(_ name: String, _ part: Part) -> Data? { let k = key(name, part); return kept.first { $0.key == k }?.data }
+  private func keep(_ k: String, _ data: Data) { kept = kept.filter { $0.key != k }.suffix(59) + [(k, data)] }
+  private func simpleName(_ name: String) -> String { VOICES.contains(name) ? name : name == "meera" ? "jane" : "michael" }
+  private func came(_ i: Int, _ data: Data) {
+    guard coming.indices.contains(i) else { return }
+    if data.isEmpty { given.insert(coming[i]) } else { keep(coming[i], data) }
+    if i == coming.count - 1 { coming = [] }
   }
 
   private func begin() -> Bool {
@@ -85,7 +116,8 @@ enum Bell { case sent, back, low, urgent }
   func quit() { stop(); engine.stop(); try? script?.close(); actor?.terminate(); letGo() }
   private func letGo() { try? leash?.close(); leash = nil; quick = nil }
 
-  private func ask(_ parts: [[String: String]]) {
+  private func ask(_ parts: [[String: String]]) { coming = []; send(turn, parts) }
+  private func send(_ turn: Int, _ parts: [[String: String]]) {
     guard var line = try? JSONSerialization.data(withJSONObject: ["turn": turn, "parts": parts]) else { return }
     line.append(10)
     do { try script?.write(contentsOf: line) } catch { gone() }
@@ -107,7 +139,7 @@ enum Bell { case sent, back, low, urgent }
       while let head = exactly(12) {
         let n = head.withUnsafeBytes { raw in (0..<3).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self) } }
         guard let data = n[2] == .max ? Data() : exactly(Int(n[2])) else { break }
-        DispatchQueue.main.async { MainActor.assumeIsolated { if n[2] == 0 { self.ready = true } else if Int(n[0]) == self.turn, self.simpleTurn != self.turn { if data.isEmpty { self.simply(Int(n[1])) } else { self.play(Int(n[1]), data) } } } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { if n[2] == 0 { self.ready = true } else if Int(n[0]) == self.comingTurn { self.came(Int(n[1]), data) } else if Int(n[0]) == self.turn, self.simpleTurn != self.turn { let i = self.base + Int(n[1]); if data.isEmpty { self.simply(i) } else { self.keep(self.key(self.names[i], self.parts[i]), data); self.play(i, data) } } } }
       }
       DispatchQueue.main.async { MainActor.assumeIsolated { if self.actor === p { self.gone() } } }
     }
@@ -115,6 +147,7 @@ enum Bell { case sent, back, low, urgent }
   }
   private func gone() {
     actor = nil; script = nil; ready = true
+    given.formUnion(coming); coming = []
     if speaking, left > 0, simpleTurn != turn { simply(parts.count - left) }
   }
 
@@ -141,7 +174,7 @@ enum Bell { case sent, back, low, urgent }
     warmQuick()
     let mine = turn, name = names[i], text = withoutTags(parts[i].text), at = port
     Task {
-      let good = await spokenBy(at, VOICES.contains(name) ? name : name == "meera" ? "jane" : "michael", text) { piece in await MainActor.run { if self.turn == mine { self.arrived(i, piece, last: false) } } }
+      let good = await spokenBy(at, simpleName(name), text) { piece in await MainActor.run { if self.turn == mine { self.arrived(i, piece, last: false) } } }
       guard turn == mine else { return }
       if good { arrived(i, Data(), last: true) } else { stop(); problem = "The voice did not start. Run notch/install.sh again." }
     }
