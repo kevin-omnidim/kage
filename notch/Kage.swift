@@ -33,12 +33,11 @@ enum Kage {
     return bar.bots.sorted { $0.name == "soul" && $1.name != "soul" } + bar.rooms
   }
 
-  static func lastLine(_ bot: String) -> Line? {
-    guard let file = FileHandle(forReadingAtPath: "\(dir)/bots/\(bot)/chat.jsonl"), let end = try? file.seekToEnd() else { return nil }
+  static func kept(_ bot: String) -> [Line] {
+    guard let file = FileHandle(forReadingAtPath: "\(dir)/bots/\(bot)/chat.jsonl"), let end = try? file.seekToEnd() else { return [] }
     defer { try? file.close() }
     try? file.seek(toOffset: end > 100_000 ? end - 100_000 : 0)
-    guard let tail = try? file.readToEnd() else { return nil }
-    return tail.split(separator: 10).reversed().lazy.compactMap { try? JSONDecoder().decode(Line.self, from: Data($0)) }.first { $0.by != "you" && $0.by != "wake" }
+    return ((try? file.readToEnd()) ?? Data()).split(separator: 10).compactMap { try? JSONDecoder().decode(Line.self, from: Data($0)) }
   }
 
   static func words() -> [String] {

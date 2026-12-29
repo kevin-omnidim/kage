@@ -80,6 +80,7 @@ enum Bell { case sent, back, low, urgent }
       coming = []
     }
   }
+  func has(_ what: [Part], voice: (String) -> String) -> Bool { what.allSatisfy { stored(voice($0.who), $0) != nil } }
   private func key(_ name: String, _ part: Part) -> String { [name, part.tone, part.text].joined(separator: "\n") }
   private func wish(_ name: String, _ part: Part) -> [String: String] { ["voice": name, "text": part.text, "tone": part.tone] }
   private func stored(_ name: String, _ part: Part) -> Data? { let k = key(name, part); return kept.first { $0.key == k }?.data }

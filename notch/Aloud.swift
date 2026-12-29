@@ -49,6 +49,11 @@ func heard(_ line: Line, bot: String) -> [Aloud] {
   return [Aloud(who: line.by == "bot" ? nil : line.by, tone: "plain", topic: nil, text: spoken(line.text))]
 }
 
+func isNews(_ news: String, _ text: String) -> Bool {
+  let whole = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  return news.count > 99 ? whole.hasPrefix(news.dropLast()) : whole == news
+}
+
 func briefly(_ question: String) -> String {
   let words = question.replacingOccurrences(of: SPOKEN_MARK, with: "").split(whereSeparator: \.isWhitespace)
   return words.prefix(12).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ".?!, ")) + (words.count > 12 ? " and so on" : "")
@@ -65,6 +70,7 @@ func sentences(_ text: String) -> [String] {
 func withoutTags(_ text: String) -> String { text.replacingOccurrences(of: "\\[\\w+\\]\\s*", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
 
 func checkAloud() {
+  precondition(isNews("All done.", "All\n done.") && !isNews("All done.", "All done. Next?") && isNews(String(repeating: "ab ", count: 46) + "a\u{fffd}", String(repeating: "ab\n", count: 60)))
   func at(_ late: Bool, _ urgent: Bool, _ call: Bool, _ idle: Double, _ typed: Double, _ waited: Double, _ away: Bool = false) -> Moment { moment(late: late, urgent: urgent, call: call, idle: idle, typed: typed, waited: waited, away: away) }
   precondition(at(false, false, false, 0, 0, 0) == .now && at(true, false, false, 0, 0.5, 3) == .wait && at(true, false, false, 0, 2.1, 3) == .now)
   precondition(at(true, false, false, 0, 0.5, 21) == .now && at(true, true, true, 0, 9, 99) == .wait && at(true, true, false, 0, 0.1, 0) == .now)
